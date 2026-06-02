@@ -1,6 +1,6 @@
 # Todo-Tests: sync-app-server (Spring Boot)
 
-Stand: 2026-05-02
+Stand: 2026-05-26
 
 ---
 
@@ -72,8 +72,12 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 | SC5 | Duplikat-Termine (gleicher DedupKey, 2 Nodes) → Ältester bleibt, anderer archiviert | 1 aktiver Node, 1 archiviert | ✅ |
 | SC6 | SharedCalendar-Termin eines anderen Members → in `toDownload` | syncId in `appointments.toDownload` | ✅ |
 | SC7 | Eigener SharedCalendar-Termin → NICHT in `toDownload` | `appointments.toDownload` leer | ✅ |
-| SC8 | Kontakt auf Server neuer als auf Phone → in `contacts.toUpdate` | syncId in `contacts.toUpdate` | ✅ |
+| SC8 | Kontakt mit neuerem Server-Event-Timestamp als Phone-Version → in `contacts.toUpdate` | syncId in `contacts.toUpdate`, Events ohne `sequenceNumber` | ✅ |
 | SC9 | Slot-Cache nach Manifest-Archivierung invalidiert | Redis-Key weg | ✅ |
+| SC10 | `contacts.toDownload` liefert `lookupKey` auch wenn `ContactEventStream.lookupKey = null` | Fallback auf `CONTACT_CREATED.lookupKey` | ✅ |
+| SC11 | Einmalige Bereinigung löscht Kontakte+Termine des Accounts | Aktive Contacts/Appointments danach leer | ✅ |
+| SC12 | Einmalige Bereinigung ist idempotent (zweiter Aufruf wird übersprungen) | 1. Aufruf `executed=true`, 2. Aufruf `executed=false` | ✅ |
+| SC13 | Manifest nach Bereinigung enthält nur `toUpload` (keine stale `toDownload`/`toUpdate`) | Nur lokale syncIds in `toUpload` | ✅ |
 
 ---
 
@@ -103,12 +107,22 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 | BCi3 | Booking in SharedCalendar: anderes Member kann Nachricht posten | 201 Created | ✅ |
 | BCi4 | Invitee aus anderem Account → gefiltert, Response 207 | `filtered=1`, `saved=0` | ✅ |
 | BCi5 | SharedCalendar gelöscht → alle Bookings soft-deleted | Booking returns 404 | ✅ |
+| BCi6 | `GET /booking/{id}/invitees` liefert sortierte `InviteeResponse`-Liste | `lookupKey`, `displayName`, `syncId` korrekt sortiert | ✅ |
+| BCi7 | `POST /booking/{id}/invitees` ist idempotent und filtert fehlende Kontakte | `207`, `saved=2`, `filtered=1`, Invitees stabil | ✅ |
+| BCi8 | `DELETE /booking/{id}/invitees/{contactId}` entfernt Invitee und liefert 404 für unbekannte IDs | `204` + Invitee fehlt anschließend | ✅ |
+| BCi9 | `GET /booking/{id}/chat` liefert nach `createdAt` sortierte Messages | `id`, `senderName`, `text`, `createdAt`, `editedAt=null` | ✅ |
+| BCi10 | `POST /booking/{id}/message` nutzt Sender aus Token und blockiert Outsider | Owner/Member `201`, fremder Account `404` | ✅ |
+| BCi11 | `PUT /booking/{id}/message/{messageId}` erlaubt nur dem Sender das Editieren | Sender `200`, anderes Member `403`, unbekannt `404` | ✅ |
+| BCi12 | `DELETE /booking/{id}/message/{messageId}` erlaubt Sender oder Booking-Owner | Third party `403`, Sender/Owner `204`, unbekannt `404` | ✅ |
+| BCi13 | `GET /booking/slots/available` blendet gebuchte Fenster aus | Freie Slots vor/zwischen/nach Bookings | ✅ |
+
+**2026-05-26 Testfund:** BCi11 deckte ein SDN-Mappingproblem in `BookingRepository.updateMessage()` auf. Fix: Query liefert jetzt `count(m)` und der Controller lädt die aktualisierte Message danach erneut aus dem Booking.
 
 ---
 
 ## 4. ContactsController — Integrationstests
 
-**Datei:** `ContactsControllerTest.kt` ✅ (Basic-Tests vorhanden)  
+**Datei:** `ContactsControllerIntegrationTest.kt` ✅ (SharedCalendar-Testcontainers-Struktur übernommen; Smoke-Tests für POST/GET und DELETE grün)  
 **Neue Tests:**
 
 | # | Test | Erwartung | Status |
@@ -117,9 +131,10 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 | CC2 | Upload: älterer `lastUpdatedAt` wird übersprungen | `stored=0`, alter DisplayName bleibt | ✅ |
 | CC3 | Upload: Version-Kette korrekt verknüpft | PREVIOUS_VERSION-Kante vorhanden | ✅ (`ContactsHistoryIntegrationTest`) |
 | CC4 | **BUG-2**: `findByLookupKey()` darf nicht über Account-Grenzen zurückgeben | Account B findet nicht Account A's Kontakt per lookupKey | ✅ (schlägt fehl bis BUG-2 gefixt) |
-| CC5 | Notes mit enthaltenen Zeilenumbrüchen bleiben nach Upload erhalten | Notes-Split liefert Original-Strings | ✅ |
+| CC5 | Notes mit enthaltenen Zeilenumbrüchen bleiben nach Upload erhalten | `GET /contacts` liefert Event-Payload mit vollständigen Notes-Inhalten | ✅ |
 | CC6 | `GET /contacts` gibt nur Kontakte des eigenen Accounts zurück | Andere Accounts nicht sichtbar | ✅ |
 | CC7 | `GET /contacts/count` — Account-Isolation auf Count-Endpoint | Andere Account-Zahlen nicht eingerechnet | ✅ |
+| CC8 | `GET /contacts` liefert `lookupKey` auch wenn Stream-Feld fehlt | Fallback auf `CONTACT_CREATED.lookupKey` statt `null` | ✅ |
 
 ---
 
@@ -146,6 +161,24 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 | SCSi3 | Delete SharedCalendar → alle Bookings soft-deleted + Invite-Codes gelöscht | `softDeleteAllBySharedCalendarId` aufgerufen | ✅ |
 | SCSi4 | Leave-Mitglied: Slot-Cache von Owner + verbleibendem Member invalidiert | Redis-Keys weg | ✅ |
 | SCSi5 | `GET /shared-calendar/list` gibt nur zugängliche Calendars zurück | Keine fremden Calendars sichtbar | ✅ |
+| SCSi6 | `GET /shared-calendar/invite/{calendarId}` liefert Owner-Invite und sperrt Nicht-Owner | `code` 7 Zeichen, `expiresInSeconds=600`, `403/404` abgedeckt | ✅ |
+| SCSi7 | `GET /calendar` liefert persönliche Kalender des Accounts | Struktur `serverCalendarId`, `name`, `calendarType`, `color` + Leerfall | ✅ |
+| SCSi8 | `GET /calendar/google` liefert Google-Kalender inkl. Member-Namen | Struktur `calendarId`, `displayName`, `calendarAccountName`, `color`, `accessLevel`, `members` + Leerfall | ✅ |
+
+---
+
+## 4b. Contact Event Sourcing — Integration/Unit
+
+**Dateien:** `ContactEventProjectorTest.kt`, `ContactEventRepositoryIntegrationTest.kt`, `ContactEventServiceUploadIntegrationTest.kt`  
+**Stand:** ✅ grün  
+**2026-05-25 Regression:** `ContactEventServiceUploadIntegrationTest` erneut erfolgreich nach Umbau auf granulare Contact-Events + In-Memory-Projektion (`projectFromEvents`), inkl. ES-P1–ES-P4.
+
+| # | Testgruppe | Erwartung | Status |
+|---|---|---|---|
+| ES-P1 | Projector-Unit-Tests | Replay + Diff korrekt | ✅ |
+| ES-R1 | Repository-Integration | Stream/Event/Projection persistiert korrekt (Range nach timestamp) | ✅ |
+| ES-U1..U7 | Upload-Pipeline-Integration | Create/Update/Stale/Removals korrekt | ✅ |
+| ES-U1b | Neue Events nutzen Serverzeit statt DTO-Zeit | Event-`timestamp` ist aktueller Server-Timestamp | ✅ |
 
 ---
 
@@ -214,11 +247,12 @@ Interceptor-Tests sind vollständig. Keine offenen Tests.
 |---|---|---|---|
 | 🔴 Kritisch (Bug) | AS14 (BUG-1: delta archiviert alles) | Integration | ✅ (red) |
 | 🔴 Kritisch (Bug) | CC4 (BUG-2: findByLookupKey cross-account) | Integration | ✅ (red) |
-| 🟠 Hoch | SC1–SC9 (Manifest-Logik) | Integration | ✅ |
-| 🟠 Hoch | BCi1–BCi5 (Booking-Overlap, Member-Access) | Integration | ✅ |
-| 🟠 Hoch | SCSi1–SCSi2 (BUG-3: Invite-Reuse) | Integration | ✅ |
+| 🟠 Hoch | SC1–SC10 (Manifest-Logik) | Integration | ✅ |
+| 🟠 Hoch | BCi1–BCi13 (Booking-Overlap, Invitees, Chat, Slots) | Integration | ✅ |
+| 🟠 Hoch | SCSi1–SCSi8 (Invite-Reuse, Invite-Generation, Calendar-Listen) | Integration | ✅ |
 | 🟠 Hoch | Auth1–Auth5 | Integration | ✅ |
-| 🟡 Mittel | CC1–CC3, CC5–CC7 | Integration | ✅ |
+| 🟡 Mittel | CC1–CC3, CC5–CC8 (+ ContactsController-Smoke-Setup) | Integration | ✅ |
+| 🟡 Mittel | ES-P1, ES-R1, ES-U1..U7 | Unit + Integration | ✅ |
 | 🟡 Mittel | AS15 | Integration | ✅ |
 | 🟡 Mittel | BC-v1–BC-v7 (Validation) | Controller-Test | ✅ |
 | 🟡 Mittel | SCS-v1–SCS-v4 | Controller-Test | ✅ |
@@ -239,7 +273,7 @@ Interceptor-Tests sind vollständig. Keine offenen Tests.
 
 ### Test-Setup-Hinweise
 
-- **Testcontainers-Basis:** Analog `AppointmentServiceIntegrationTest` — `Neo4jContainer("neo4j:5").withoutAuthentication()` + `GenericContainer("redis:7-alpine")`
+- **Testcontainers-Basis:** SharedCalendar-/Contacts-Pattern — `Neo4jContainer("neo4j:5")` plus Redis 7; wenn Neo4j-Auth aktiv ist, Spring-Passwort immer aus `neo4j.adminPassword` verdrahten
 - **`@BeforeEach` Cleanup:** `driver.session().use { it.run("MATCH (n) DETACH DELETE n") }` + Redis flush
 - **Auth-Header simulieren:** `request.setAttribute("accountName", ...)` wird in Tests via `EndpointTestSupport.authenticated()` gesetzt
 - **MockMvc-Pattern:** `@WebMvcTest` für Controller-Tests ohne Spring-Boot-Context + `@AutoConfigureMockMvc(addFilters = false)`

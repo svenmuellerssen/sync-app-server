@@ -9,9 +9,16 @@ import de.sync.app.server.graph.AccountNode
 import de.sync.app.server.graph.AccountRepository
 import de.sync.app.server.graph.BookingNode
 import de.sync.app.server.graph.BookingRepository
+import de.sync.app.server.graph.CalendarNode
+import de.sync.app.server.graph.CalendarRepository
+import de.sync.app.server.graph.ContactNode
+import de.sync.app.server.graph.ContactRepository
+import de.sync.app.server.graph.GoogleCalendarNode
+import de.sync.app.server.graph.GoogleCalendarRepository
 import de.sync.app.server.graph.SharedCalendarNode
 import de.sync.app.server.graph.SharedCalendarRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.hamcrest.Matchers.containsInAnyOrder
 import org.hamcrest.Matchers.hasSize
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -47,6 +54,9 @@ class SharedCalendarIntegrationTest {
     @Autowired private lateinit var sharedCalendarRepository: SharedCalendarRepository
     @Autowired private lateinit var sharedCalendarInviteRepository: SharedCalendarInviteRepository
     @Autowired private lateinit var bookingRepository: BookingRepository
+    @Autowired private lateinit var calendarRepository: CalendarRepository
+    @Autowired private lateinit var googleCalendarRepository: GoogleCalendarRepository
+    @Autowired private lateinit var contactRepository: ContactRepository
     @Autowired private lateinit var stringRedisTemplate: StringRedisTemplate
     @Autowired private lateinit var driver: Driver
 
@@ -235,6 +245,117 @@ class SharedCalendarIntegrationTest {
     }
 
     // -------------------------------------------------------------------------
+    // SCSi6: GET /shared-calendar/invite/{calendarId}
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `SCSi6 owner can generate invite while non-owner gets forbidden`() {
+        val (_, sharedCal) = createAccountAndSharedCal(TEST_ACCOUNT, "scsi6-cal")
+        createMemberAccount("bob-scsi6", BOB_TOKEN, sharedCal.calendarId)
+
+        val inviteResponse = mockMvc.perform(
+            get("/shared-calendar/invite/${sharedCal.calendarId}")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.expiresInSeconds").value(600))
+            .andExpect(jsonPath("$.calendarId").value(sharedCal.calendarId))
+            .andReturn()
+
+        val inviteJson = objectMapper.readTree(inviteResponse.response.contentAsString)
+        assertThat(inviteJson.get("code").asText()).hasSize(7).matches("[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{7}")
+
+        mockMvc.perform(
+            get("/shared-calendar/invite/${sharedCal.calendarId}")
+                .header("X-Sync-Token", BOB_TOKEN)
+        ).andExpect(status().isForbidden)
+
+        mockMvc.perform(
+            get("/shared-calendar/invite/scsi6-missing")
+                .header("X-Sync-Token", TEST_TOKEN)
+        ).andExpect(status().isNotFound)
+    }
+
+    // -------------------------------------------------------------------------
+    // SCSi7: GET /calendar returns personal calendars
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `SCSi7 personal calendars return empty list and saved calendars`() {
+        accountRepository.save(AccountNode(username = "bob-scsi7", passwordHash = "hash"))
+        sessionRepository.save(SessionEntity(token = BOB_TOKEN, accountName = "bob-scsi7"))
+
+        mockMvc.perform(
+            get("/calendar")
+                .header("X-Sync-Token", BOB_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasSize<Any>(0)))
+
+        createCalendarNode(
+            calendarId = "scsi7-cal-local",
+            accountName = TEST_ACCOUNT,
+            name = "Work",
+            calendarType = "LOCAL",
+            color = 0x001122,
+        )
+
+        mockMvc.perform(
+            get("/calendar")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasSize<Any>(1)))
+            .andExpect(jsonPath("$[0].serverCalendarId").value("scsi7-cal-local"))
+            .andExpect(jsonPath("$[0].name").value("Work"))
+            .andExpect(jsonPath("$[0].calendarType").value("LOCAL"))
+            .andExpect(jsonPath("$[0].color").value(0x001122))
+    }
+
+    // -------------------------------------------------------------------------
+    // SCSi8: GET /calendar/google returns Google calendars
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `SCSi8 google calendars return empty list and saved google calendars`() {
+        accountRepository.save(AccountNode(username = "bob-scsi8", passwordHash = "hash"))
+        sessionRepository.save(SessionEntity(token = BOB_TOKEN, accountName = "bob-scsi8"))
+
+        mockMvc.perform(
+            get("/calendar/google")
+                .header("X-Sync-Token", BOB_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasSize<Any>(0)))
+
+        val anna = createContactWithLookupKey("lk-scsi8-anna", TEST_ACCOUNT, "Anna Google")
+        val bert = createContactWithLookupKey("lk-scsi8-bert", TEST_ACCOUNT, "Bert Google")
+        createGoogleCalendarNode(
+            calendarId = "scsi8-google-cal",
+            accountName = TEST_ACCOUNT,
+            displayName = "Team Google",
+            calendarAccountName = "team@example.com",
+            color = 0x334455,
+            accessLevel = 700,
+            members = mutableListOf(anna, bert),
+        )
+
+        mockMvc.perform(
+            get("/calendar/google")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$", hasSize<Any>(1)))
+            .andExpect(jsonPath("$[0].calendarId").value("scsi8-google-cal"))
+            .andExpect(jsonPath("$[0].displayName").value("Team Google"))
+            .andExpect(jsonPath("$[0].calendarAccountName").value("team@example.com"))
+            .andExpect(jsonPath("$[0].color").value(0x334455))
+            .andExpect(jsonPath("$[0].accessLevel").value(700))
+            .andExpect(jsonPath("$[0].members", hasSize<Any>(2)))
+                        .andExpect(jsonPath("$[0].members", containsInAnyOrder("Anna Google", "Bert Google")))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -250,6 +371,63 @@ class SharedCalendarIntegrationTest {
         )
         return account to sharedCal
     }
+
+    private fun createMemberAccount(username: String, token: String, calendarId: String) {
+        accountRepository.save(AccountNode(username = username, passwordHash = "hash"))
+        sessionRepository.save(SessionEntity(token = token, accountName = username))
+        sharedCalendarRepository.addMemberByUsername(calendarId, username)
+    }
+
+    private fun createCalendarNode(
+        calendarId: String,
+        accountName: String,
+        name: String,
+        calendarType: String,
+        color: Int? = null,
+    ): CalendarNode = calendarRepository.save(
+        CalendarNode(
+            calendarId = calendarId,
+            name = name,
+            calendarType = calendarType,
+            color = color,
+            accountName = accountName,
+        )
+    )
+
+    private fun createGoogleCalendarNode(
+        calendarId: String,
+        accountName: String,
+        displayName: String,
+        calendarAccountName: String,
+        color: Int? = null,
+        accessLevel: Int? = null,
+        members: MutableList<ContactNode> = mutableListOf(),
+    ): GoogleCalendarNode = googleCalendarRepository.save(
+        GoogleCalendarNode(
+            calendarId = calendarId,
+            displayName = displayName,
+            calendarAccountName = calendarAccountName,
+            color = color,
+            accessLevel = accessLevel,
+            accountName = accountName,
+            members = members,
+        )
+    )
+
+    private fun createContactWithLookupKey(
+        lookupKey: String,
+        accountName: String,
+        displayName: String,
+    ): ContactNode = contactRepository.save(
+        ContactNode(
+            syncId = UUID.randomUUID().toString(),
+            lookupKey = lookupKey,
+            accountName = accountName,
+            lastUpdatedAt = 100L,
+            createdAt = 100L,
+            displayName = displayName,
+        )
+    )
 
     companion object {
         const val TEST_ACCOUNT = "testuser"

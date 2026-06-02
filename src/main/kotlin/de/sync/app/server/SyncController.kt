@@ -5,7 +5,8 @@ import de.sync.app.server.dto.ContactManifest
 import de.sync.app.server.dto.ManifestRequest
 import de.sync.app.server.dto.ManifestResponse
 import de.sync.app.server.graph.AppointmentRepository
-import de.sync.app.server.graph.ContactRepository
+import de.sync.app.server.graph.ContactEventService
+import de.sync.app.server.graph.ContactProjectionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.ResponseEntity
@@ -17,11 +18,13 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 private data class DedupKey(val title: String, val dtStart: Long, val dtEnd: Long?, val rrule: String?)
+data class CleanupOnceResponse(val executed: Boolean)
 
 @RestController
 @RequestMapping("/sync")
 class SyncController(
-    private val contactRepository: ContactRepository,
+    private val projectionRepository: ContactProjectionRepository,
+    private val contactEventService: ContactEventService,
     private val appointmentRepository: AppointmentRepository,
     private val sharedCalendarRepository: SharedCalendarRepository,
     private val slotService: SlotService,
@@ -46,9 +49,27 @@ class SyncController(
         return ResponseEntity.ok(ManifestResponse(contactManifest, appointmentManifest))
     }
 
+    @Transactional
+    @PostMapping("/cleanup-once")
+    fun cleanupOnce(
+        @RequestHeader("X-Sync-Token") token: String,
+        req: HttpServletRequest,
+    ): ResponseEntity<CleanupOnceResponse> {
+        val accountName = req.getAttribute("accountName") as String
+        if (projectionRepository.isCleanupExecuted(accountName)) {
+            return ResponseEntity.ok(CleanupOnceResponse(executed = false))
+        }
+
+        contactEventService.deleteAllForAccount(accountName)
+        appointmentRepository.deleteAllByAccountName(accountName)
+        slotService.invalidateAccount(accountName)
+        projectionRepository.markCleanupExecuted(accountName, System.currentTimeMillis())
+        return ResponseEntity.ok(CleanupOnceResponse(executed = true))
+    }
+
     private fun buildContactManifest(request: ManifestRequest, accountName: String): ContactManifest {
         val localMap = request.contacts.associateBy { it.syncId }
-        val serverNodes = contactRepository.findAllByAccountNameAndDeletedAtIsNull(accountName)
+        val serverNodes = projectionRepository.findAllActiveByAccountName(accountName)
         val serverMap = serverNodes.associateBy { it.syncId }
 
         // Tombstone check: syncIds reported by phone that were explicitly deleted on the server.
@@ -56,20 +77,23 @@ class SyncController(
         // (old version archived with deletedAt, new version active with deletedAt=null).
         val localSyncIds = localMap.keys.toList()
         val tombstoneSyncIds = if (localSyncIds.isEmpty()) emptySet()
-            else contactRepository.findAllTombstonedByAccountNameAndSyncIdIn(accountName, localSyncIds)
+            else projectionRepository.findAllTombstonedByAccountNameAndSyncIdIn(accountName, localSyncIds)
                 .map { it.syncId }.toSet()
 
         val missingOnPhone = serverMap.keys - localMap.keys
-        val toDownload = missingOnPhone.mapNotNull { serverMap[it]?.toDto() }
+        val toDownload = if (missingOnPhone.isEmpty()) emptyList()
+            else contactEventService.getContactEventStreamsForManifest(accountName, missingOnPhone)
         // Exclude tombstoned syncIds from toUpload — don't re-upload explicitly deleted contacts.
         val toUpload = ((localMap.keys - serverMap.keys - tombstoneSyncIds) + serverNodes.filter { node ->
             val local = localMap[node.syncId]
-            local != null && local.lastUpdatedAt > node.lastUpdatedAt
+            local != null && local.lastUpdatedAt > node.lastEventAt
         }.map { it.syncId }).toList()
-        val toUpdate = serverNodes.filter { node ->
+        val toUpdateSyncIds = serverNodes.filter { node ->
             val local = localMap[node.syncId]
-            local != null && node.lastUpdatedAt > local.lastUpdatedAt
-        }.map { it.toDto() }
+            local != null && node.lastEventAt > local.lastUpdatedAt
+        }.map { it.syncId }.toSet()
+        val toUpdate = if (toUpdateSyncIds.isEmpty()) emptyList()
+            else contactEventService.getContactEventStreamsForManifest(accountName, toUpdateSyncIds)
 
         return ContactManifest(
             toUpload = toUpload,

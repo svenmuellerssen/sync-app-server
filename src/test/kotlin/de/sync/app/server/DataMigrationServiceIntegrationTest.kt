@@ -63,6 +63,7 @@ class DataMigrationServiceIntegrationTest {
                 """.trimIndent()
             )
         }
+        markDeployCleanupAsDone()
 
         migrationService.run()
 
@@ -111,6 +112,7 @@ class DataMigrationServiceIntegrationTest {
                 """.trimIndent()
             )
         }
+        markDeployCleanupAsDone()
 
         migrationService.run()
 
@@ -158,6 +160,98 @@ class DataMigrationServiceIntegrationTest {
         assertThat(hasConstraint("contact_versionId_unique")).isTrue()
     }
 
+    @Test
+    fun `DM6 should cleanup contacts and appointments once on deploy migration`() {
+        driver.session().use { session ->
+            session.run(
+                """
+                CREATE (:ContactProjection {accountName: 'a', syncId: 'c1', lookupKey: 'lk1'})
+                CREATE (:ContactEventStream {accountName: 'a', syncId: 'c1'})
+                CREATE (:ContactEvent {eventVersionId: 'e1', timestamp: 1, eventType: 'CONTACT_CREATED', payload: '{}', source: 'APP'})
+                CREATE (:Appointment {accountName: 'a', syncId: 'a1', versionId: 'v1', versionCreatedAt: 1, contentHash: 'h', dtStart: 1, allDay: false, timezone: 'UTC'})
+                """.trimIndent()
+            )
+        }
+
+        migrationService.run()
+
+        assertThat(countNodes("ContactProjection")).isZero()
+        assertThat(countNodes("ContactEventStream")).isZero()
+        assertThat(countNodes("ContactEvent")).isZero()
+        assertThat(countNodes("Appointment")).isZero()
+        assertThat(hasNode("DeployCleanupMarker", "id", "deploy-cleanup-v2")).isTrue()
+    }
+
+    @Test
+    fun `DM7 should not run deploy cleanup twice when marker already exists`() {
+        migrationService.run()
+        driver.session().use { session ->
+            session.run(
+                """
+                CREATE (:ContactProjection {accountName: 'a', syncId: 'c2', lookupKey: 'lk2'})
+                CREATE (:Appointment {accountName: 'a', syncId: 'a2', versionId: 'v2', versionCreatedAt: 2, contentHash: 'h2', dtStart: 2, allDay: false, timezone: 'UTC'})
+                """.trimIndent()
+            )
+        }
+
+        migrationService.run()
+
+        assertThat(countNodes("ContactProjection"))
+            .describedAs("second run must keep data because deploy cleanup is one-time")
+            .isEqualTo(1)
+        assertThat(countNodes("Appointment"))
+            .describedAs("second run must keep data because deploy cleanup is one-time")
+            .isEqualTo(1)
+    }
+
+    @Test
+    fun `DM8 should execute one-time deploy cleanup again for next deployment marker`() {
+        // Simulate a previous release where v1 cleanup already ran.
+        driver.session().use { session ->
+            session.run(
+                """
+                MERGE (m:DeployCleanupMarker {id: 'deploy-cleanup-v1'})
+                SET m.cleanupDone = true,
+                    m.executedAt = timestamp()
+                CREATE (:ContactProjection {accountName: 'a', syncId: 'next-c1', lookupKey: 'lk-next-c1'})
+                CREATE (:ContactEventStream {accountName: 'a', syncId: 'next-c1'})
+                CREATE (:ContactEvent {eventVersionId: 'next-e1', timestamp: 1, eventType: 'CONTACT_CREATED', payload: '{}', source: 'APP'})
+                """.trimIndent()
+            )
+        }
+
+        migrationService.run()
+
+        assertThat(countNodes("ContactProjection"))
+            .describedAs("next deployment cleanup must remove legacy contact projections even if v1 marker exists")
+            .isZero()
+        assertThat(countNodes("ContactEventStream")).isZero()
+        assertThat(countNodes("ContactEvent")).isZero()
+        assertThat(hasNode("DeployCleanupMarker", "id", "deploy-cleanup-v2"))
+            .describedAs("next deployment cleanup must use a new one-time marker id")
+            .isTrue()
+    }
+
+    @Test
+    fun `DM9 should skip cleanup after next deployment marker is already set`() {
+        driver.session().use { session ->
+            session.run(
+                """
+                MERGE (m:DeployCleanupMarker {id: 'deploy-cleanup-v2'})
+                SET m.cleanupDone = true,
+                    m.executedAt = timestamp()
+                CREATE (:ContactProjection {accountName: 'a', syncId: 'persist-c1', lookupKey: 'lk-persist-c1'})
+                """.trimIndent()
+            )
+        }
+
+        migrationService.run()
+
+        assertThat(countNodes("ContactProjection"))
+            .describedAs("cleanup must not run again once next deployment marker is set")
+            .isEqualTo(1)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -182,6 +276,34 @@ class DataMigrationServiceIntegrationTest {
             )
             result.single()["cnt"].asLong() > 0
         }
+
+    private fun countNodes(label: String): Long =
+        driver.session().use { session ->
+            session.run(
+                "MATCH (n:$label) RETURN count(n) AS cnt"
+            ).single()["cnt"].asLong()
+        }
+
+    private fun hasNode(label: String, key: String, value: String): Boolean =
+        driver.session().use { session ->
+            val result = session.run(
+                "MATCH (n:$label) WHERE n.$key = \$value RETURN count(n) AS cnt",
+                mapOf("value" to value),
+            )
+            result.single()["cnt"].asLong() > 0
+        }
+
+    private fun markDeployCleanupAsDone() {
+        driver.session().use { session ->
+            session.run(
+                """
+                MERGE (m:DeployCleanupMarker {id: 'deploy-cleanup-v2'})
+                SET m.cleanupDone = true,
+                    m.executedAt = timestamp()
+                """.trimIndent()
+            ).consume()
+        }
+    }
 
     companion object {
         @Container @JvmStatic

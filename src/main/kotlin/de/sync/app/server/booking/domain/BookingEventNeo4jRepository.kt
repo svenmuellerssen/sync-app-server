@@ -1,0 +1,48 @@
+package de.sync.app.server.booking.domain
+
+import org.springframework.data.neo4j.repository.Neo4jRepository
+import org.springframework.data.neo4j.repository.query.Query
+import org.springframework.stereotype.Repository
+
+/**
+ * Spring Data Neo4j Repository for persisting BookingEvent entities.
+ * Queries directly on BookingEvent nodes (stream-based organization handled at service layer).
+ * 
+ * All query methods are explicitly defined with @Query to ensure
+ * proper Cypher generation.
+ */
+@Repository
+interface BookingEventNeo4jRepository : Neo4jRepository<BookingEvent, String> {
+    
+    @Query("MATCH (event:BookingEvent {bookingId: ${'$'}bookingId}) RETURN event ORDER BY event.timestamp ASC")
+    fun findByBookingId(bookingId: String): List<BookingEvent>
+    
+    @Query("MATCH (event:BookingEvent) WHERE event.accountName = ${'$'}accountName AND event.sharedCalendarId = ${'$'}sharedCalendarId RETURN event ORDER BY event.timestamp ASC")
+    fun findByAccountNameAndSharedCalendarId(accountName: String, sharedCalendarId: String): List<BookingEvent>
+    
+    @Query("""
+        MATCH (event:BookingEvent) 
+        WHERE event.sharedCalendarId = ${'$'}sharedCalendarId
+        AND event.type = 'BOOKING_CREATED'
+        AND NOT (event.endTime <= ${'$'}startTime OR event.startTime >= ${'$'}endTime)
+        RETURN event
+    """)
+    fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent>
+}
+
+/**
+ * Neo4j Repository for BookingEventStream (aggregation root for events).
+ * Provides stream-level queries for administrative purposes.
+ */
+@Repository
+interface BookingEventStreamNeo4jRepository : Neo4jRepository<BookingEventStream, String> {
+    
+    @Query("MATCH (stream:BookingEventStream {bookingId: ${'$'}bookingId}) RETURN stream")
+    fun findByBookingId(bookingId: String): BookingEventStream?
+    
+    @Query("MATCH (stream:BookingEventStream {accountName: ${'$'}accountName}) RETURN stream")
+    fun findByAccountName(accountName: String): List<BookingEventStream>
+}
+
+
+

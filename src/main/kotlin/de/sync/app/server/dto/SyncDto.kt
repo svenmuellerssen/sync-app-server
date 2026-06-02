@@ -1,7 +1,7 @@
 package de.sync.app.server.dto
 
 import de.sync.app.server.AppointmentDtoResponse
-import de.sync.app.server.ContactDtoResponse
+import de.sync.app.server.ContactEventStreamDto
 
 // --- Request ---
 
@@ -36,10 +36,10 @@ data class ManifestResponse(
 data class ContactManifest(
     /** syncIds, die das Telefon hochladen soll (fehlen auf dem Server) */
     val toUpload: List<String>,
-    /** Kontakte, die das Telefon lokal anlegen soll (fehlen auf dem Telefon) */
-    val toDownload: List<ContactDtoResponse>,
-    /** Kontakte, bei denen der Server neuer ist → Telefon soll updaten */
-    val toUpdate: List<ContactDtoResponse>,
+    /** Kontakt-Event-Streams, die das Telefon lokal anlegen soll (fehlen auf dem Telefon) */
+    val toDownload: List<ContactEventStreamDto>,
+    /** Kontakt-Event-Streams, bei denen der Server neuer ist → Telefon soll updaten */
+    val toUpdate: List<ContactEventStreamDto>,
     /** syncIds, die das Telefon lokal löschen soll (auf dem Server explizit gelöscht) */
     val toDeleteLocally: List<String> = emptyList(),
 )

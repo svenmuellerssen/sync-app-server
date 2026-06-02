@@ -90,13 +90,13 @@ interface BookingRepository : Neo4jRepository<BookingNode, Long> {
     /**
      * Updates the text and editedAt timestamp of a message.
      * Only the sender may call this — ownership check is enforced in the controller.
-     * Returns the updated node, or null if the booking/message combination does not exist.
+     * Returns the number of updated message nodes.
      */
     @Query("""
         MATCH (b:Booking)-[:HAS_MESSAGE]->(m:BookingMessage)
         WHERE id(b) = ${'$'}bookingId AND id(m) = ${'$'}messageId
         SET m.text = ${'$'}text, m.editedAt = ${'$'}editedAt
-        RETURN m
+        RETURN count(m)
     """)
-    fun updateMessage(bookingId: Long, messageId: Long, text: String, editedAt: Long): BookingMessageNode?
+    fun updateMessage(bookingId: Long, messageId: Long, text: String, editedAt: Long): Long
 }

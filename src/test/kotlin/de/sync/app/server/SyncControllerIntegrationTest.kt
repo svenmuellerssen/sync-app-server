@@ -6,8 +6,8 @@ import de.sync.app.server.cache.SessionRepository
 import de.sync.app.server.dto.ManifestRequest
 import de.sync.app.server.dto.SyncEntry
 import de.sync.app.server.graph.AppointmentRepository
-import de.sync.app.server.graph.ContactNode
-import de.sync.app.server.graph.ContactRepository
+import de.sync.app.server.graph.ContactEventService
+import de.sync.app.server.graph.ContactProjectionRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.hasSize
 import org.junit.jupiter.api.BeforeEach
@@ -37,8 +37,9 @@ class SyncControllerIntegrationTest {
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var objectMapper: ObjectMapper
     @Autowired private lateinit var appointmentService: AppointmentService
+    @Autowired private lateinit var contactEventService: ContactEventService
     @Autowired private lateinit var appointmentRepository: AppointmentRepository
-    @Autowired private lateinit var contactRepository: ContactRepository
+    @Autowired private lateinit var projectionRepository: ContactProjectionRepository
     @Autowired private lateinit var sessionRepository: SessionRepository
     @Autowired private lateinit var stringRedisTemplate: StringRedisTemplate
     @Autowired private lateinit var driver: Driver
@@ -228,16 +229,15 @@ class SyncControllerIntegrationTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `SC8 server contact newer than phone version is listed in contacts toUpdate`() {
-        contactRepository.save(
-            ContactNode(
+    fun `SC8 server contact with newer lastEventAt timestamp is listed in contacts toUpdate`() {
+        contactEventService.upsertContact(
+            ContactDtoRequest(
                 syncId = "c1",
                 lookupKey = "lk-c1",
-                accountName = TEST_ACCOUNT,
                 lastUpdatedAt = 200L,
-                createdAt = 100L,
                 displayName = "Server Version",
-            )
+            ),
+            TEST_ACCOUNT,
         )
 
         // Phone has c1 but with older lastUpdatedAt=100 — server has 200
@@ -251,6 +251,38 @@ class SyncControllerIntegrationTest {
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.contacts.toUpdate[0].syncId").value("c1"))
+            .andExpect(jsonPath("$.contacts.toUpdate[0].events[0].timestamp").isNumber)
+            .andExpect(jsonPath("$.contacts.toUpdate[0].events[0].sequenceNumber").doesNotExist())
+    }
+
+    @Test
+    fun `contacts toDownload falls back to CONTACT_CREATED lookupKey when stream lookupKey is null`() {
+        contactEventService.upsertContact(
+            ContactDtoRequest(
+                syncId = "c-lkfb",
+                lookupKey = "lk-c-lkfb",
+                lastUpdatedAt = 300L,
+                displayName = "Server Contact",
+            ),
+            TEST_ACCOUNT,
+        )
+        driver.session().use { session ->
+            session.run(
+                "MATCH (s:ContactEventStream {accountName: \$accountName, syncId: \$syncId}) SET s.lookupKey = null",
+                mapOf("accountName" to TEST_ACCOUNT, "syncId" to "c-lkfb"),
+            )
+        }
+
+        val body = manifest(contacts = emptyList(), type = "contacts")
+        mockMvc.perform(
+            post("/sync/manifest")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body))
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts.toDownload[0].syncId").value("c-lkfb"))
+            .andExpect(jsonPath("$.contacts.toDownload[0].lookupKey").value("lk-c-lkfb"))
     }
 
     // -------------------------------------------------------------------------
@@ -357,18 +389,16 @@ class SyncControllerIntegrationTest {
     @Test
     fun `SC-TBS-1 explicitly deleted contact is returned in toDeleteLocally and excluded from toUpload`() {
         val syncId = "tbs-k1"
-        val node = contactRepository.save(
-            ContactNode(
+        val projection = contactEventService.upsertContact(
+            ContactDtoRequest(
                 syncId = syncId,
                 lookupKey = "lk-tbs-k1",
-                accountName = TEST_ACCOUNT,
                 lastUpdatedAt = 100L,
-                createdAt = 100L,
                 displayName = "To Be Deleted",
-                deletedAt = null,
-            )
+            ),
+            TEST_ACCOUNT,
         )
-        contactRepository.setDeletedAt(node.id!!, System.currentTimeMillis())
+        projectionRepository.setDeletedAt(projection.id!!, System.currentTimeMillis())
 
         val body = manifest(contacts = listOf(SyncEntry(syncId, 100L)), type = "contacts")
 
@@ -390,30 +420,23 @@ class SyncControllerIntegrationTest {
     @Test
     fun `SC-TBS-1b updated contact with archived old version is not in toDeleteLocally`() {
         val syncId = "tbs-k2"
-        val now = System.currentTimeMillis()
-        // Old version (archived — simulates what ContactsController does on update)
-        contactRepository.save(
-            ContactNode(
+        contactEventService.upsertContact(
+            ContactDtoRequest(
                 syncId = syncId,
                 lookupKey = "lk-tbs-k2",
-                accountName = TEST_ACCOUNT,
                 lastUpdatedAt = 100L,
-                createdAt = 50L,
                 displayName = "Old Version",
-                deletedAt = now - 1000,
-            )
+            ),
+            TEST_ACCOUNT,
         )
-        // New active version (same syncId)
-        contactRepository.save(
-            ContactNode(
+        contactEventService.upsertContact(
+            ContactDtoRequest(
                 syncId = syncId,
                 lookupKey = "lk-tbs-k2",
-                accountName = TEST_ACCOUNT,
                 lastUpdatedAt = 200L,
-                createdAt = 50L,
                 displayName = "New Version",
-                deletedAt = null,
-            )
+            ),
+            TEST_ACCOUNT,
         )
 
         val body = manifest(contacts = listOf(SyncEntry(syncId, 100L)), type = "contacts")
@@ -471,6 +494,107 @@ class SyncControllerIntegrationTest {
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.appointments.toDeleteLocally", hasSize<Any>(0)))
+    }
+
+    @Test
+    fun `one-time cleanup removes all contacts and appointments for account`() {
+        contactEventService.upsertContact(
+            ContactDtoRequest(
+                syncId = "cleanup-c1",
+                lookupKey = "lk-cleanup-c1",
+                lastUpdatedAt = 100L,
+                displayName = "Cleanup Contact",
+            ),
+            TEST_ACCOUNT,
+        )
+        appointmentService.processBatch(listOf(apt("cleanup-a1")), TEST_ACCOUNT)
+
+        mockMvc.perform(
+            post("/sync/cleanup-once")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.executed").value(true))
+
+        assertThat(projectionRepository.findAllActiveByAccountName(TEST_ACCOUNT))
+            .describedAs("all contact projections should be removed by one-time cleanup")
+            .isEmpty()
+        assertThat(appointmentRepository.findAllCurrentByAccountName(TEST_ACCOUNT))
+            .describedAs("all personal appointments should be removed by one-time cleanup")
+            .isEmpty()
+    }
+
+    @Test
+    fun `one-time cleanup is marked as executed and does not run twice`() {
+        mockMvc.perform(
+            post("/sync/cleanup-once")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.executed").value(true))
+
+        contactEventService.upsertContact(
+            ContactDtoRequest(
+                syncId = "post-cleanup-c1",
+                lookupKey = "lk-post-cleanup-c1",
+                lastUpdatedAt = 100L,
+                displayName = "Persist After Cleanup",
+            ),
+            TEST_ACCOUNT,
+        )
+
+        mockMvc.perform(
+            post("/sync/cleanup-once")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.executed").value(false))
+
+        assertThat(projectionRepository.findAllActiveByAccountName(TEST_ACCOUNT))
+            .describedAs("second cleanup call must not delete data again")
+            .hasSize(1)
+    }
+
+    @Test
+    fun `manifest after one-time cleanup contains only toUpload and no stale toDownload or toUpdate`() {
+        contactEventService.upsertContact(
+            ContactDtoRequest(
+                syncId = "stale-c1",
+                lookupKey = "lk-stale-c1",
+                lastUpdatedAt = 100L,
+                displayName = "Stale Contact",
+            ),
+            TEST_ACCOUNT,
+        )
+        appointmentService.processBatch(listOf(apt("stale-a1")), TEST_ACCOUNT)
+
+        mockMvc.perform(
+            post("/sync/cleanup-once")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+
+        val body = manifest(
+            contacts = listOf(SyncEntry("local-c1", 500L)),
+            appointments = listOf(SyncEntry("local-a1", 500L)),
+            type = "all",
+        )
+
+        mockMvc.perform(
+            post("/sync/manifest")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body))
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts.toUpload", hasSize<Any>(1)))
+            .andExpect(jsonPath("$.contacts.toUpload[0]").value("local-c1"))
+            .andExpect(jsonPath("$.contacts.toDownload", hasSize<Any>(0)))
+            .andExpect(jsonPath("$.contacts.toUpdate", hasSize<Any>(0)))
+            .andExpect(jsonPath("$.appointments.toUpload", hasSize<Any>(1)))
+            .andExpect(jsonPath("$.appointments.toUpload[0]").value("local-a1"))
+            .andExpect(jsonPath("$.appointments.toDownload", hasSize<Any>(0)))
+            .andExpect(jsonPath("$.appointments.toUpdate", hasSize<Any>(0)))
     }
 
     // -------------------------------------------------------------------------

@@ -2,7 +2,8 @@ package de.sync.app.server
 
 import de.sync.app.server.dto.ManifestRequest
 import de.sync.app.server.graph.AppointmentRepository
-import de.sync.app.server.graph.ContactRepository
+import de.sync.app.server.graph.ContactEventService
+import de.sync.app.server.graph.ContactProjectionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
@@ -25,7 +26,10 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 class SyncControllerTest : EndpointTestSupport() {
 
     @MockBean
-    lateinit var contactRepository: ContactRepository
+    lateinit var projectionRepository: ContactProjectionRepository
+
+    @MockBean
+    lateinit var contactEventService: ContactEventService
 
     @MockBean
     lateinit var appointmentRepository: AppointmentRepository
@@ -38,7 +42,11 @@ class SyncControllerTest : EndpointTestSupport() {
 
     @Test
     fun `manifest returns 200`() {
-        Mockito.`when`(contactRepository.findAllByAccountNameAndDeletedAtIsNull(TEST_ACCOUNT))
+        Mockito.`when`(projectionRepository.findAllActiveByAccountName(TEST_ACCOUNT))
+            .thenReturn(emptyList())
+        Mockito.`when`(projectionRepository.findAllTombstonedByAccountNameAndSyncIdIn(TEST_ACCOUNT, emptyList()))
+            .thenReturn(emptyList())
+        Mockito.`when`(contactEventService.getContactEventStreams(TEST_ACCOUNT, emptySet()))
             .thenReturn(emptyList())
         Mockito.`when`(appointmentRepository.findAllCurrentByAccountName(TEST_ACCOUNT))
             .thenReturn(emptyList())

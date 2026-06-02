@@ -27,11 +27,87 @@ class DataMigrationService(private val driver: Driver) : CommandLineRunner {
 
     private val log = LoggerFactory.getLogger(DataMigrationService::class.java)
 
-    override fun run(vararg args: String?) {
+    override fun run(vararg args: String) {
+        migrateDeployCleanupOnce()
         migrateAppointmentVersioning()
         migrateCalendarNodesAndHasAppointment()
         migrateSharedCalendarOwnsCalendar()
         migrateDeduplicateHasAppointmentEdges()
+    }
+
+    /**
+     * Migration 0: One-time deploy cleanup of legacy contact/appointment data.
+     *
+     * Runs exactly once per marker version (guarded by DeployCleanupMarker).
+     * Bumping [DEPLOY_CLEANUP_MARKER_ID] schedules one additional one-time cleanup
+     * for the next deployment, then skips again on subsequent restarts.
+     */
+    private fun migrateDeployCleanupOnce() {
+        driver.session().use { session ->
+            val result = session.run(
+                """
+                MERGE (m:DeployCleanupMarker {id: '$DEPLOY_CLEANUP_MARKER_ID'})
+                ON CREATE SET m.cleanupDone = false, m.createdAt = timestamp()
+                WITH m, coalesce(m.cleanupDone, false) AS alreadyDone
+                CALL {
+                    WITH alreadyDone
+                    OPTIONAL MATCH (p:ContactProjection)
+                    WHERE NOT alreadyDone
+                    WITH collect(p) AS rows
+                    FOREACH (row IN rows | DETACH DELETE row)
+                    RETURN size(rows) AS deletedContactProjections
+                }
+                CALL {
+                    WITH alreadyDone
+                    OPTIONAL MATCH (s:ContactEventStream)
+                    WHERE NOT alreadyDone
+                    WITH collect(s) AS rows
+                    FOREACH (row IN rows | DETACH DELETE row)
+                    RETURN size(rows) AS deletedContactStreams
+                }
+                CALL {
+                    WITH alreadyDone
+                    OPTIONAL MATCH (e:ContactEvent)
+                    WHERE NOT alreadyDone
+                    WITH collect(e) AS rows
+                    FOREACH (row IN rows | DETACH DELETE row)
+                    RETURN size(rows) AS deletedContactEvents
+                }
+                CALL {
+                    WITH alreadyDone
+                    OPTIONAL MATCH (a:Appointment)
+                    WHERE NOT alreadyDone
+                    WITH collect(a) AS rows
+                    FOREACH (row IN rows | DETACH DELETE row)
+                    RETURN size(rows) AS deletedAppointments
+                }
+                FOREACH (_ IN CASE WHEN alreadyDone THEN [] ELSE [1] END |
+                    SET m.cleanupDone = true,
+                        m.executedAt = timestamp(),
+                        m.deletedContactProjections = deletedContactProjections,
+                        m.deletedContactStreams = deletedContactStreams,
+                        m.deletedContactEvents = deletedContactEvents,
+                        m.deletedAppointments = deletedAppointments
+                )
+                RETURN alreadyDone, deletedContactProjections, deletedContactStreams, deletedContactEvents, deletedAppointments
+                """.trimIndent()
+            )
+            val row = result.single()
+            val alreadyDone = row["alreadyDone"].asBoolean()
+            if (!alreadyDone) {
+                log.info(
+                    "Migration 0 (deploy cleanup): removed projections={}, streams={}, events={}, appointments={}",
+                    row["deletedContactProjections"].asLong(),
+                    row["deletedContactStreams"].asLong(),
+                    row["deletedContactEvents"].asLong(),
+                    row["deletedAppointments"].asLong(),
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val DEPLOY_CLEANUP_MARKER_ID = "deploy-cleanup-v2"
     }
 
     private fun migrateAppointmentVersioning() {

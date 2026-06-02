@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import de.sync.app.server.cache.SessionEntity
 import de.sync.app.server.cache.SessionRepository
 import de.sync.app.server.graph.ContactNode
+import de.sync.app.server.graph.ContactEventStreamRepository
+import de.sync.app.server.graph.ContactProjectionRepository
 import de.sync.app.server.graph.ContactRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -32,6 +34,8 @@ class ContactsHistoryIntegrationTest {
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var objectMapper: ObjectMapper
     @Autowired private lateinit var contactRepository: ContactRepository
+    @Autowired private lateinit var projectionRepository: ContactProjectionRepository
+    @Autowired private lateinit var streamRepository: ContactEventStreamRepository
     @Autowired private lateinit var sessionRepository: SessionRepository
     @Autowired private lateinit var driver: Driver
 
@@ -39,25 +43,33 @@ class ContactsHistoryIntegrationTest {
 
     @BeforeEach
     fun setup() {
-        contactRepository.deleteAll()
+        driver.session().use { it.run("MATCH (n) DETACH DELETE n") }
         sessionRepository.deleteAll()
         sessionRepository.save(SessionEntity(token = TEST_TOKEN, accountName = TEST_ACCOUNT))
     }
 
     @Test
-    fun `should save contact versions with same syncId when a contact is updated`() {
-        contactRepository.save(
-            ContactNode(
-                syncId = "sync-1",
-                lookupKey = "lk-1",
-                accountName = TEST_ACCOUNT,
-                lastUpdatedAt = 100L,
-                createdAt = 100L,
-                displayName = "Old Name",
+    fun `should project latest contact state from event stream when a contact is updated`() {
+        val firstUpload = ContactBatchRequest(
+            contacts = listOf(
+                ContactDtoRequest(
+                    syncId = "sync-1",
+                    lookupKey = "lk-1",
+                    lastUpdatedAt = 100L,
+                    displayName = "Old Name",
+                )
             )
         )
 
-        val body = ContactBatchRequest(
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(firstUpload))
+        )
+            .andExpect(status().isOk)
+
+        val secondUpload = ContactBatchRequest(
             contacts = listOf(
                 ContactDtoRequest(
                     syncId = "sync-1",
@@ -67,25 +79,20 @@ class ContactsHistoryIntegrationTest {
                 )
             )
         )
-
         mockMvc.perform(
             post("/contacts")
                 .header("X-Sync-Token", TEST_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(body))
+                .content(objectMapper.writeValueAsString(secondUpload))
         )
             .andExpect(status().isOk)
 
-        // Only one active (non-deleted) contact for the account
-        val active = contactRepository.findAllByAccountNameAndDeletedAtIsNull(TEST_ACCOUNT)
+        val active = projectionRepository.findAllActiveByAccountName(TEST_ACCOUNT)
         assertThat(active).hasSize(1)
         assertThat(active.single().displayName).isEqualTo("New Name")
-
-        // Two contact nodes exist with syncId "sync-1" (old + new)
-        assertThat(countContactsBySyncId("sync-1")).isEqualTo(2L)
-
-        // One PREVIOUS_VERSION edge links new → old
-        assertThat(countPreviousVersionEdges("sync-1")).isEqualTo(1L)
+        val stream = streamRepository.findByAccountNameAndSyncId(TEST_ACCOUNT, "sync-1")
+        assertThat(stream).isNotNull
+        assertThat(stream!!.eventCount).isGreaterThanOrEqualTo(2)
     }
 
     @Test
@@ -115,22 +122,6 @@ class ContactsHistoryIntegrationTest {
         assertThat(result).hasSize(1)
         assertThat(result.single().accountName).isEqualTo(TEST_ACCOUNT)
     }
-
-    private fun countContactsBySyncId(syncId: String): Long =
-        driver.session().use { session ->
-            session.run(
-                "MATCH (c:Contact {syncId: \$syncId}) RETURN count(c) AS count",
-                mapOf("syncId" to syncId),
-            ).single()["count"].asLong()
-        }
-
-    private fun countPreviousVersionEdges(syncId: String): Long =
-        driver.session().use { session ->
-            session.run(
-                "MATCH (new:Contact {syncId: \$syncId})-[:PREVIOUS_VERSION]->(old:Contact {syncId: \$syncId}) RETURN count(*) AS count",
-                mapOf("syncId" to syncId),
-            ).single()["count"].asLong()
-        }
 
     companion object {
         const val TEST_ACCOUNT = "testuser"

@@ -154,6 +154,9 @@ interface AppointmentRepository : Neo4jRepository<AppointmentNode, Long> {
     @Query("MATCH (a:Appointment {syncId: \$syncId}) DETACH DELETE a")
     fun deleteAllVersionsBySyncId(syncId: String)
 
+    @Query("MATCH (a:Appointment {accountName: ${'$'}accountName}) DETACH DELETE a")
+    fun deleteAllByAccountName(accountName: String)
+
     /** Clears deletedAt on an archived appointment node (un-archive). */
     @Query("MATCH (a:Appointment) WHERE id(a) = \$id SET a.deletedAt = null")
     fun clearDeletedAt(id: Long)

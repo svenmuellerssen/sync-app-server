@@ -1,10 +1,30 @@
 # Bekannte Bugs: sync-app-server
 
-Stand: 2026-04-30
+Stand: 2026-05-01
 
 ---
 
-## Übersicht
+## 🚨 NEUE KRITISCHE AUFGABEN: Contact Node → Event Stream Migration
+
+**ROOT CAUSE der 199 vs 146 Kontakt-Diskrepanz:**
+Der Server nutzt **zwei parallele Kontakt-Persistierungssysteme**, die nicht synchronisiert sind:
+- **Event-Sourced ContactProjection** für `/contacts` Uploads (146 aktive Kontakte)
+- **Legacy ContactNode** für Booking-Invitees + Appointment-Attendees (bis zu 53 zusätzliche Knoten)
+
+| Prio | ID | Schwere | Titel | Grund | Status |
+|---|---|---|---|---|---|
+| 1️⃣ | MIG-1 | 🔴 KRITISCH | BookingController: ContactNode → ContactProjectionRepository umstellen | Zeile 173-175 sucht NOCH ContactNode statt Projection | offen |
+| 2️⃣ | MIG-2 | 🔴 KRITISCH | AppointmentService: Attendee-Lookups auf ContactProjectionRepository ändern | Zeilen 135-137 suchen NOCH ContactNode statt Projection | offen |
+| 3️⃣ | MIG-3 | 🔴 KRITISCH | ContactNode.kt: @Relationship zu BookingNode + AppointmentNode entfernen | `invitees: MutableSet<ContactNode>`, `contact: ContactNode?` → nur noch String-IDs | offen |
+| 4️⃣ | MIG-4 | 🔴 KRITISCH | ContactRepository: Alle Methoden als `@Deprecated` markieren + durch ProjectionRepository-Aufrufe ersetzen | 10+ Methoden sind nur noch Legacy | offen |
+| 5️⃣ | MIG-5 | 🔴 KRITISCH | ContactEventService.kt: Race Condition beheben (Zeilen 395-398) | `setDeletedAt()` kann fehlschlagen → orphaned projections | offen |
+| 6️⃣ | MIG-6 | 🔴 KRITISCH | Datenbank-Cleanup: Alte ContactNode-Knoten löschen nach Migration | `MATCH (c:Contact) WHERE NOT exists((c)<-[:HAS_CONTACT]-()) DETACH DELETE c` | offen |
+| 7️⃣ | MIG-7 | 🟠 MITTEL | ContactProjectionRepository: Index auf `(accountName, lookupKey)` prüfen | Booking/Appointment-Lookups benötigen schnelle Queries | offen |
+| 8️⃣ | MIG-8 | 🟠 MITTEL | Tests: BookingControllerTest + AppointmentServiceIntegrationTest aktualisieren | Nach Umstieg auf ContactProjection regressionsgeprüft | offen |
+
+---
+
+## Übersicht: Bekannte Bugs
 
 | ID | Schwere | Titel | Status |
 |---|---|---|---|
@@ -15,6 +35,170 @@ Stand: 2026-04-30
 | BUG-5 | 🟡 NIEDRIG | Fehlerhafte Duration-Strings fallen auf 15 min zurück | ✅ behoben |
 | BUG-6 | 🟡 NIEDRIG | DedupKey für Recurring-Appointments kann falsch deduplizieren | offen |
 | BUG-7 | 🟠 MITTEL | Register Race Condition: kein Unique-Constraint auf `Account.username` | offen |
+
+---
+
+## 🔧 MIGRATIONS-DETAILS
+
+### MIG-1: BookingController ContactNode → ContactProjectionRepository
+
+**Zeile:** `BookingController.kt:173-175`
+
+```kotlin
+// AKTUELL:
+val contactsByLookupKey = contactRepository
+    .findAllActiveByAccountNameAndLookupKeyIn(booking.accountName, lookupKeys)
+
+// SOLL:
+val contactsByLookupKey = contactProjectionRepository
+    .findAllActiveByAccountNameAndLookupKeyIn(booking.accountName, lookupKeys)
+```
+
+**Abhängigkeit:** MIG-2 muss ContactProjectionRepository diese Methode haben
+
+---
+
+### MIG-2: AppointmentService Attendee-Lookups
+
+**Zeile:** `AppointmentService.kt:135-137`
+
+```kotlin
+// AKTUELL:
+val contact = a.email?.let { contactRepository.findByAccountNameAndEmail(accountName, it) }
+    ?: a.contactLookupKey?.let { contactRepository.findByLookupKeyAndAccountName(it, accountName) }
+
+// SOLL:
+val contact = a.email?.let { contactProjectionRepository.findByAccountNameAndEmail(accountName, it) }
+    ?: a.contactLookupKey?.let { contactProjectionRepository.findByAccountNameAndLookupKey(it, accountName) }
+```
+
+**Typen:** ContactNode → ContactProjectionNode (oder Nullable machen)
+
+---
+
+### MIG-3: ContactNode Relationships entfernen
+
+**Zeile:** `ContactNode.kt:30-40`
+
+```kotlin
+// AKTUELL:
+@Relationship(type = "INVITEES_CONTACT")
+val invitees: MutableSet<ContactNode> = linkedSetOf()
+
+// SOLL:
+// Entfernt — booking wird mit contactProjectionId ausschließlich im BookingNode stored
+
+// AKTUELL (in BookingNode.kt):
+@Relationship(type = "HAS_INVITEE")
+val invitees: MutableSet<ContactNode> = linkedSetOf()
+
+// SOLL:
+data class InviteeReference(val contactId: String, val lookupKey: String)
+val invitees: MutableSet<InviteeReference> = linkedSetOf()
+```
+
+---
+
+### MIG-4: ContactRepository Deprecation
+
+**Aktion:** Alle 10 Methoden im ContactRepository mit `@Deprecated` annotieren + JavaDoc:
+
+```kotlin
+@Deprecated(
+    "Kontakte sind auf EventSourced-System (ContactEventStreamNode/ContactProjectionNode) migriert. " +
+    "Nutze ContactProjectionRepository stattdessen.",
+    replaceWith = ReplaceWith("contactProjectionRepository....")
+)
+fun findByAccountNameAndEmail(...): ContactNode?
+```
+
+**Methoden:**
+- `findByLookupKey()`
+- `findByLookupKeyAndAccountName()`
+- `findByAccountNameAndEmail()`
+- `findByAccountNameAndLookupKeyIn()`
+- `findAllActiveByAccountNameAndLookupKeyIn()`
+- usw.
+
+---
+
+### MIG-5: Race Condition in ContactEventService
+
+**Zeile:** `ContactEventService.kt:395-398`
+
+**Problem:**
+```kotlin
+val savedProjection = projectionRepository.save(projection)      // Line 395
+if (persistedProjection?.id != null) {
+    projectionRepository.setDeletedAt(persistedProjection.id, now)  // Line 397 — CAN FAIL
+}
+```
+
+Wenn `setDeletedAt()` fehlschlägt, bleibt sowohl alte als auch neue Projection mit `deletedAt=null`.
+
+**Fix-Option A (Atomar):**
+```kotlin
+projectionRepository.replaceProjection(persistedProjection, projection, now)
+```
+Single Neo4j-Query: alte Kante entfernen → neue speichern + setDeletedAt → atomar
+
+**Fix-Option B (Transactional):**
+```kotlin
+@Transactional
+fun upsertContact(...) {
+    val savedProjection = projectionRepository.save(projection)
+    if (persistedProjection?.id != null) {
+        projectionRepository.setDeletedAt(persistedProjection.id, now)
+    }
+    // Falls Exception → GESAMTE Transaktion rollback
+}
+```
+
+---
+
+### MIG-6: Datenbank-Cleanup
+
+**Nach MIG-1 bis MIG-4 abgeschlossen:**
+
+```cypher
+# Alle kontaktlosen (orphaned) ContactNode-Knoten löschen:
+MATCH (c:Contact) 
+WHERE NOT exists((c)<-[:INVITEES_CONTACT]-())  // keine Invitee-Referenzen mehr
+  AND NOT exists((c)<-[:HAS_ATTENDEE]-())       // keine Attendee-Referenzen mehr
+DETACH DELETE c
+
+# Oder: Alle ContactNode-Knoten löschen (kompletter Umstieg):
+MATCH (c:Contact) DETACH DELETE c
+```
+
+**Verifizierung danach:**
+```cypher
+MATCH (c:Contact) RETURN COUNT(c) as count
+# Sollte: 0 zurückgeben
+```
+
+---
+
+### MIG-7: Index prüfen
+
+**Prüfen, ob ContactProjectionRepository Indizes hat:**
+
+```cypher
+SHOW INDEXES WHERE name LIKE '%contact%'
+```
+
+**Soll-Indizes:**
+- `(:ContactProjection {accountName, syncId})` — UNIQUE (Upsert-Schnelligkeit)
+- `(:ContactProjection {accountName, lookupKey})` — nicht-unique (Booking/Appointment-Lookups)
+
+---
+
+### MIG-8: Tests aktualisieren
+
+**Test-Files, die aktualisiert werden müssen:**
+- `BookingControllerTest.kt` — `addInvitees()` muss ContactProjectionRepository mocks haben
+- `AppointmentServiceIntegrationTest.kt` — `processSingle()` & `processBatch()` testen
+- Integration-Tests mit ContactProjection statt ContactNode
 
 ---
 

@@ -33,7 +33,7 @@ class AuthController(
         accountRepository.save(
             AccountNode(
                 username = request.username,
-                passwordHash = passwordEncoder.encode(request.password),
+                passwordHash = passwordEncoder.encode(request.password)!!,
             )
         )
         return createSession(request.username)

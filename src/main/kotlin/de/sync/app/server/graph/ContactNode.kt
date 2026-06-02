@@ -43,7 +43,7 @@ class ContactNode(
     val postalAddresses: MutableList<PostalAddressNode> = mutableListOf(),
 
     @Relationship(type = "HAS_ORG", direction = OUTGOING)
-    val organizations: MutableList<OrganizationNode> = mutableListOf(),
+    val organization: OrganizationNode? = null,
 
     @Relationship(type = "HAS_IM", direction = OUTGOING)
     val instantMessengers: MutableList<InstantMessengerNode> = mutableListOf(),
