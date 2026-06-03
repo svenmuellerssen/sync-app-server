@@ -75,6 +75,9 @@ interface ContactEventStreamRepository : Neo4jRepository<ContactEventStreamNode,
  */
 interface ContactEventRepository : Neo4jRepository<ContactEventNode, Long> {
 
+    @Query("MATCH (e:ContactEvent) RETURN e ORDER BY e.timestamp DESC, id(e) DESC")
+    override fun findAll(): MutableList<ContactEventNode>
+
     @Query("MATCH (e:ContactEvent) WHERE e.eventVersionId = \$eventVersionId RETURN e LIMIT 1")
     fun findByEventVersionId(eventVersionId: String): ContactEventNode?
 }

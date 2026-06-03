@@ -1,54 +1,74 @@
 package de.sync.app.server.booking.controller
 
+import de.sync.app.server.booking.domain.BookingEvent
+import de.sync.app.server.booking.domain.BookingEventProjector
+import de.sync.app.server.booking.domain.BookingEventRepository
+import de.sync.app.server.booking.domain.BookingEventType
 import de.sync.app.server.booking.dto.BookingRequestDto
 import de.sync.app.server.booking.dto.BookingResponseDto
 import de.sync.app.server.booking.service.BookingEventService
 import de.sync.app.server.cache.SessionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
+import jakarta.servlet.http.HttpServletRequest
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
-import org.slf4j.LoggerFactory
+
+// DTOs for chat and invitees endpoints
+data class AddMessageRequest(val content: String?)
+data class UpdateMessageRequest(val content: String?)
+data class AddInviteesRequest(val contactIds: List<String>?)
+data class MessageResponseDto(val messageId: String)
+data class MessageDto(val messageId: String, val content: String, val senderName: String, val createdAt: Long, val editedAt: Long?)
+data class InviteeDto(val inviteeId: String, val contactId: String?, val displayName: String)
+data class AddInviteesResponseDto(val saved: List<String>, val filtered: List<String>)
+data class SlotDto(val startTime: Long, val endTime: Long)
 
 @RestController
 @RequestMapping("/booking")
 class BookingController(
     private val bookingEventService: BookingEventService,
     private val sharedCalendarRepository: SharedCalendarRepository,
-    private val sessionRepository: SessionRepository
+    private val sessionRepository: SessionRepository,
+    private val bookingEventRepository: BookingEventRepository,
+    private val bookingEventProjector: BookingEventProjector
 ) {
     private val logger = LoggerFactory.getLogger(BookingController::class.java)
 
     @PostMapping
     fun createBooking(
         @RequestBody request: BookingRequestDto,
-        @RequestHeader("X-Sync-Token") syncToken: String?
+        @RequestHeader("X-Sync-Token", required = false) syncToken: String?,
+        httpRequest: HttpServletRequest
     ): ResponseEntity<BookingResponseDto> {
         logger.info("createBooking called with title=${request.title}, startTime=${request.startTime}, endTime=${request.endTime}, sharedCalendarId=${request.sharedCalendarId}")
-        
-        // Authorization: validate X-Sync-Token
-        if (syncToken == null || syncToken.isEmpty()) {
+
+        if (syncToken.isNullOrEmpty()) {
             logger.warn("Missing X-Sync-Token header")
             return ResponseEntity(HttpStatus.FORBIDDEN)
         }
-        
+
         val session = sessionRepository.findById(syncToken)
         if (!session.isPresent) {
             logger.warn("Invalid X-Sync-Token: $syncToken")
             return ResponseEntity(HttpStatus.FORBIDDEN)
         }
-        // Validation: title
-        if (request.title == null || request.title.isEmpty() || request.title.isBlank()) {
-            logger.warn("Invalid title: $request.title")
+
+        if (request.title == null || request.title.isBlank()) {
+            logger.warn("Invalid title: ${request.title}")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
-
-        // Validation: time window
         if (request.startTime == null || request.endTime == null) {
             logger.warn("Missing time window")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
@@ -58,35 +78,37 @@ class BookingController(
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
         if (request.startTime >= request.endTime) {
-            logger.warn("Invalid time range: $request.startTime >= $request.endTime")
+            logger.warn("Invalid time range: ${request.startTime} >= ${request.endTime}")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
-
-        // Validation: sharedCalendarId
-        if (request.sharedCalendarId == null || request.sharedCalendarId.isEmpty()) {
+        if (request.sharedCalendarId.isNullOrEmpty()) {
             logger.warn("Missing sharedCalendarId")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
 
-        // Validate UUID format
         try {
             UUID.fromString(request.sharedCalendarId)
-        } catch (e: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             logger.warn("Invalid UUID format: ${request.sharedCalendarId}")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
 
-        // Validation: calendar exists and is not soft-deleted
         val calendar = sharedCalendarRepository.findByCalendarId(request.sharedCalendarId)
-        if (calendar == null) {
-            logger.warn("Calendar not found or soft-deleted: ${request.sharedCalendarId}")
-            return ResponseEntity(HttpStatus.NOT_FOUND)
+            ?: run {
+                logger.warn("Calendar not found or soft-deleted: ${request.sharedCalendarId}")
+                return ResponseEntity(HttpStatus.NOT_FOUND)
+            }
+
+        val accountName = session.get().accountName
+        val isOwner = calendar.createdBy == accountName
+        if (!isOwner) {
+            logger.warn("Account $accountName is not the owner of calendar ${request.sharedCalendarId}")
+            return ResponseEntity(HttpStatus.FORBIDDEN)
         }
 
-        // Validation: check for overlapping bookings
         val overlappingBookings = bookingEventRepository.findOverlappingBookings(
-            request.sharedCalendarId, 
-            request.startTime, 
+            request.sharedCalendarId,
+            request.startTime,
             request.endTime
         )
         if (overlappingBookings.isNotEmpty()) {
@@ -94,24 +116,429 @@ class BookingController(
             return ResponseEntity(HttpStatus.CONFLICT)
         }
 
-        logger.info("Calling bookingEventService.addBooking...")
-        // Call service to create booking
         val event = bookingEventService.addBooking(
             title = request.title,
-            accountName = session.get().accountName,
+            accountName = accountName,
             startTime = request.startTime,
             endTime = request.endTime,
             sharedCalendarId = request.sharedCalendarId,
             description = request.description,
             locationName = request.locationName
-        )
-        
-        if (event == null) {
+        ) ?: run {
             logger.warn("bookingEventService.addBooking returned null")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
 
+        httpRequest.setAttribute("accountName", accountName)
         logger.info("Successfully created booking with bookingId=${event.bookingId}")
         return ResponseEntity.status(HttpStatus.CREATED).body(BookingResponseDto(event.bookingId))
+    }
+
+    @GetMapping
+    fun getBookings(
+        @RequestHeader("X-Sync-Token", required = false) syncToken: String?,
+        request: HttpServletRequest
+    ): ResponseEntity<List<BookingEvent>> {
+        val accountName = request.getAttribute("accountName") as? String
+            ?: return ResponseEntity(HttpStatus.FORBIDDEN)
+
+        val events = bookingEventRepository.findByAccountName(accountName)
+        return ResponseEntity.ok(events)
+    }
+
+    @GetMapping("/{id}")
+    fun getBooking(
+        @PathVariable id: String,
+        @RequestHeader("X-Sync-Token", required = false) syncToken: String?,
+        request: HttpServletRequest
+    ): ResponseEntity<List<BookingEvent>> {
+        val accountName = request.getAttribute("accountName") as? String
+            ?: return ResponseEntity(HttpStatus.FORBIDDEN)
+
+        // Event-sourced booking IDs are UUID strings; reject non-UUID IDs (e.g., legacy Neo4j Long IDs)
+        try { UUID.fromString(id) } catch (e: IllegalArgumentException) { return ResponseEntity(HttpStatus.NOT_FOUND) }
+
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.ok(events)
+
+        val lastEvent = events.maxByOrNull { it.timestamp }
+        if (lastEvent?.type == BookingEventType.BOOKING_DELETED) {
+            return ResponseEntity(HttpStatus.NOT_FOUND)
+        }
+
+        val createdEvent = events.firstOrNull { it.type == BookingEventType.BOOKING_CREATED }
+            ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+        if (createdEvent.accountName != accountName) {
+            return ResponseEntity(HttpStatus.FORBIDDEN)
+        }
+
+        createdEvent.sharedCalendarId
+            ?.let(sharedCalendarRepository::findAnyByCalendarId)
+            ?.takeIf { it.deletedAt != null }
+            ?.let { return ResponseEntity(HttpStatus.NOT_FOUND) }
+
+        return ResponseEntity.ok(events)
+    }
+
+    @DeleteMapping("/{id}")
+    fun deleteBooking(
+        @PathVariable id: String,
+        @RequestHeader("X-Sync-Token", required = false) syncToken: String?,
+        request: HttpServletRequest
+    ): ResponseEntity<Void> {
+        val accountName = request.getAttribute("accountName") as? String
+            ?: return ResponseEntity(HttpStatus.FORBIDDEN)
+
+        val events = bookingEventRepository.findByBookingId(id)
+        val createdEvent = events.firstOrNull { it.type == BookingEventType.BOOKING_CREATED }
+            ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+
+        if (events.any { it.type == BookingEventType.BOOKING_DELETED }) {
+            return ResponseEntity(HttpStatus.NOT_FOUND)
+        }
+
+        if (createdEvent.accountName != accountName) {
+            return ResponseEntity(HttpStatus.FORBIDDEN)
+        }
+
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.BOOKING_DELETED.toString(),
+                accountName = accountName,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+
+        return ResponseEntity(HttpStatus.NO_CONTENT)
+    }
+
+    @PutMapping("/{id}")
+    fun updateBooking(
+        @PathVariable id: String,
+        @RequestBody request: BookingRequestDto,
+        @RequestHeader("X-Sync-Token", required = false) syncToken: String?,
+        httpRequest: HttpServletRequest
+    ): ResponseEntity<BookingResponseDto> {
+        val accountName = httpRequest.getAttribute("accountName") as? String
+            ?: return ResponseEntity(HttpStatus.FORBIDDEN)
+
+        if (request.title == null || request.title.isBlank()) return ResponseEntity(HttpStatus.BAD_REQUEST)
+        if (request.startTime == null || request.endTime == null) return ResponseEntity(HttpStatus.BAD_REQUEST)
+        if (request.startTime < 0 || request.endTime < 0) return ResponseEntity(HttpStatus.BAD_REQUEST)
+        if (request.startTime >= request.endTime) return ResponseEntity(HttpStatus.BAD_REQUEST)
+        if (request.sharedCalendarId.isNullOrEmpty()) return ResponseEntity(HttpStatus.BAD_REQUEST)
+        try {
+            UUID.fromString(request.sharedCalendarId)
+        } catch (_: IllegalArgumentException) {
+            return ResponseEntity(HttpStatus.BAD_REQUEST)
+        }
+
+        val calendar = sharedCalendarRepository.findByCalendarId(request.sharedCalendarId)
+            ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+
+        val events = bookingEventRepository.findByBookingId(id)
+        val createdEvent = events.firstOrNull { it.type == BookingEventType.BOOKING_CREATED }
+            ?: return ResponseEntity(HttpStatus.NOT_FOUND)
+
+        if (events.any { it.type == BookingEventType.BOOKING_DELETED }) {
+            return ResponseEntity(HttpStatus.NOT_FOUND)
+        }
+
+        if (createdEvent.accountName != accountName) {
+            return ResponseEntity(HttpStatus.FORBIDDEN)
+        }
+
+        val isOwner = calendar.createdBy == accountName
+        if (!isOwner) {
+            logger.warn("Account $accountName is not the owner of calendar ${request.sharedCalendarId}")
+            return ResponseEntity(HttpStatus.FORBIDDEN)
+        }
+
+        val overlapping = bookingEventRepository.findOverlappingBookingsExcluding(
+            request.sharedCalendarId,
+            request.startTime,
+            request.endTime,
+            id
+        )
+        if (overlapping.isNotEmpty()) return ResponseEntity(HttpStatus.CONFLICT)
+
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.BOOKING_UPDATED.toString(),
+                accountName = accountName,
+                sharedCalendarId = request.sharedCalendarId,
+                timestamp = System.currentTimeMillis(),
+                title = request.title,
+                startTime = request.startTime,
+                endTime = request.endTime,
+                description = request.description,
+                locationName = request.locationName
+            )
+        )
+
+        return ResponseEntity.ok(BookingResponseDto(id))
+    }
+
+    // ── Helper ────────────────────────────────────────────────────────────────
+
+    private fun resolveAccount(token: String): String? =
+        sessionRepository.findById(token).map { it.accountName }.orElse(null)
+
+    private fun getBookingOwner(bookingId: String): String? =
+        bookingEventRepository.findByBookingId(bookingId)
+            .firstOrNull { it.eventType == BookingEventType.BOOKING_CREATED.toString() }
+            ?.accountName
+
+    private fun isAccessible(calendarId: String?, accountName: String): Boolean =
+        calendarId != null && sharedCalendarRepository.countAccessibleByAccount(calendarId, accountName) > 0
+
+    // ── POST /{id}/chat ───────────────────────────────────────────────────────
+
+    @PostMapping("/{id}/chat")
+    fun addMessage(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String,
+        @RequestBody request: AddMessageRequest
+    ): ResponseEntity<MessageResponseDto> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        val isOwner = accountName == owner
+        val isMember = isAccessible(booking.sharedCalendarId, accountName)
+        if (!isOwner && !isMember) return ResponseEntity.status(403).build()
+        if (request.content.isNullOrBlank()) return ResponseEntity.status(400).build()
+        val messageId = UUID.randomUUID().toString()
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.MESSAGE_ADDED.toString(),
+                timestamp = System.currentTimeMillis(),
+                messageId = messageId,
+                content = request.content,
+                senderName = accountName,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        return ResponseEntity.status(201).body(MessageResponseDto(messageId))
+    }
+
+    // ── GET /{id}/chat ────────────────────────────────────────────────────────
+
+    @GetMapping("/{id}/chat")
+    fun getMessages(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String
+    ): ResponseEntity<List<MessageDto>> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        val isOwner = accountName == owner
+        val isMember = isAccessible(booking.sharedCalendarId, accountName)
+        if (!isOwner && !isMember) return ResponseEntity.status(403).build()
+        val dtos = booking.messages.map {
+            MessageDto(it.messageId, it.content, it.senderName, it.createdAt, it.editedAt)
+        }
+        return ResponseEntity.ok(dtos)
+    }
+
+    // ── PUT /{id}/chat/{messageId} ────────────────────────────────────────────
+
+    @PutMapping("/{id}/chat/{messageId}")
+    fun updateMessage(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String,
+        @PathVariable messageId: String,
+        @RequestBody request: UpdateMessageRequest
+    ): ResponseEntity<MessageResponseDto> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val msg = booking.messages.find { it.messageId == messageId }
+            ?: return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        val isSender = accountName == msg.senderName
+        val isOwner = accountName == owner
+        if (!isSender && !isOwner) return ResponseEntity.status(403).build()
+        if (request.content.isNullOrBlank()) return ResponseEntity.status(400).build()
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.MESSAGE_EDITED.toString(),
+                timestamp = System.currentTimeMillis(),
+                messageId = messageId,
+                content = request.content,
+                editedAt = System.currentTimeMillis()
+            )
+        )
+        return ResponseEntity.ok(MessageResponseDto(messageId))
+    }
+
+    // ── DELETE /{id}/chat/{messageId} ─────────────────────────────────────────
+
+    @DeleteMapping("/{id}/chat/{messageId}")
+    fun deleteMessage(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String,
+        @PathVariable messageId: String
+    ): ResponseEntity<Void> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val msg = booking.messages.find { it.messageId == messageId }
+            ?: return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        val isSender = accountName == msg.senderName
+        val isOwner = accountName == owner
+        if (!isSender && !isOwner) return ResponseEntity.status(403).build()
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.MESSAGE_DELETED.toString(),
+                timestamp = System.currentTimeMillis(),
+                messageId = messageId
+            )
+        )
+        return ResponseEntity.noContent().build()
+    }
+
+    // ── POST /{id}/invitees ───────────────────────────────────────────────────
+
+    @PostMapping("/{id}/invitees")
+    fun addInvitees(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String,
+        @RequestBody request: AddInviteesRequest
+    ): ResponseEntity<AddInviteesResponseDto> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        if (accountName != owner) return ResponseEntity.status(403).build()
+        if (request.contactIds == null) return ResponseEntity.status(400).build()
+        val existingContactIds = booking.invitees.mapNotNull { it.contactId }.toSet()
+        val saved = mutableListOf<String>()
+        val filtered = mutableListOf<String>()
+        for (contactId in request.contactIds.distinct()) {
+            if (existingContactIds.contains(contactId)) {
+                filtered.add(contactId)
+                continue
+            }
+            val inviteeId = UUID.randomUUID().toString()
+            bookingEventRepository.save(
+                BookingEvent(
+                    bookingId = id,
+                    eventType = BookingEventType.INVITEE_CREATED.toString(),
+                    timestamp = System.currentTimeMillis(),
+                    inviteeId = inviteeId,
+                    contactId = contactId,
+                    displayName = contactId
+                )
+            )
+            saved.add(contactId)
+        }
+        return ResponseEntity.ok(AddInviteesResponseDto(saved, filtered))
+    }
+
+    // ── GET /{id}/invitees ────────────────────────────────────────────────────
+
+    @GetMapping("/{id}/invitees")
+    fun getInvitees(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String
+    ): ResponseEntity<List<InviteeDto>> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        val isOwner = accountName == owner
+        val isMember = isAccessible(booking.sharedCalendarId, accountName)
+        if (!isOwner && !isMember) return ResponseEntity.status(403).build()
+        val dtos = booking.invitees.map { InviteeDto(it.inviteeId, it.contactId, it.displayName) }
+        return ResponseEntity.ok(dtos)
+    }
+
+    // ── DELETE /{id}/invitees/{contactId} ────────────────────────────────────
+
+    @DeleteMapping("/{id}/invitees/{contactId}")
+    fun deleteInvitee(
+        @RequestHeader("X-Sync-Token") token: String,
+        @PathVariable id: String,
+        @PathVariable contactId: String
+    ): ResponseEntity<Void> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        val events = bookingEventRepository.findByBookingId(id)
+        if (events.isEmpty()) return ResponseEntity.status(404).build()
+        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
+        if (booking.isDeleted) return ResponseEntity.status(404).build()
+        val owner = getBookingOwner(id)
+        if (accountName != owner) return ResponseEntity.status(403).build()
+        val invitee = booking.invitees.find { it.contactId == contactId }
+            ?: return ResponseEntity.status(404).build()
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = id,
+                eventType = BookingEventType.INVITEE_REMOVED.toString(),
+                timestamp = System.currentTimeMillis(),
+                inviteeId = invitee.inviteeId,
+                contactId = contactId
+            )
+        )
+        return ResponseEntity.noContent().build()
+    }
+
+    // ── GET /slots/available ──────────────────────────────────────────────────
+
+    @GetMapping("/slots/available")
+    fun getAvailableSlots(
+        @RequestHeader("X-Sync-Token") token: String,
+        @RequestParam(required = false) startTime: Long?,
+        @RequestParam(required = false) endTime: Long?,
+        @RequestParam(required = false) duration: Long?
+    ): ResponseEntity<List<SlotDto>> {
+        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
+        if (startTime == null || endTime == null || duration == null) return ResponseEntity.status(400).build()
+        val st: Long = startTime
+        val et: Long = endTime
+        val dur: Long = duration
+        if (st >= et) return ResponseEntity.status(400).build()
+        if (dur <= 0) return ResponseEntity.status(400).build()
+        val bookingIds = bookingEventRepository.findByAccountName(accountName).map { it.bookingId }.distinct()
+        val activeBookings = bookingIds.mapNotNull { bookingId ->
+            val fullEvents = bookingEventRepository.findByBookingId(bookingId)
+            try {
+                val booking = bookingEventProjector.projectFromEvents(fullEvents)
+                if (booking.isDeleted) null else booking
+            } catch (e: Exception) { null }
+        }.filter { b -> b.startTime != null && b.endTime != null && b.startTime < et && b.endTime > st }
+        val slots = mutableListOf<SlotDto>()
+        var cursor: Long = st
+        for (booking in activeBookings.sortedBy { it.startTime }) {
+            val bStart = booking.startTime!!
+            val bEnd = booking.endTime!!
+            if (bStart - cursor >= dur) {
+                slots.add(SlotDto(cursor, bStart))
+            }
+            if (bEnd > cursor) cursor = bEnd
+        }
+        if (et - cursor >= dur) {
+            slots.add(SlotDto(cursor, et))
+        }
+        return ResponseEntity.ok(slots)
     }
 }

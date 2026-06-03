@@ -56,7 +56,33 @@ data class BookingEvent(
     val accountName: String? = null,
     
     @Property
-    val sharedCalendarId: String? = null
+    val sharedCalendarId: String? = null,
+
+    // MESSAGE_ADDED, MESSAGE_EDITED, MESSAGE_DELETED Properties
+    @Property
+    val messageId: String? = null,
+
+    @Property
+    val content: String? = null,
+
+    @Property
+    val senderName: String? = null,
+
+    @Property
+    val createdAt: Long? = null,
+
+    @Property
+    val editedAt: Long? = null,
+
+    // INVITEE_CREATED, INVITEE_REMOVED Properties
+    @Property
+    val inviteeId: String? = null,
+
+    @Property
+    val displayName: String? = null,
+
+    @Property
+    val contactId: String? = null
 ) {
     
     // Computed property for backward compatibility with tests
@@ -67,6 +93,7 @@ data class BookingEvent(
     val payload: Map<String, Any>
         get() {
             val map = mutableMapOf<String, Any>()
+            map["timestamp"] = timestamp  // Always include timestamp
             title?.let { map["title"] = it }
             startTime?.let { map["startTime"] = it }
             endTime?.let { map["endTime"] = it }
@@ -75,6 +102,14 @@ data class BookingEvent(
             locationName?.let { map["locationName"] = it }
             accountName?.let { map["accountName"] = it }
             sharedCalendarId?.let { map["sharedCalendarId"] = it }
+            messageId?.let { map["messageId"] = it }
+            content?.let { map["content"] = it }
+            senderName?.let { map["senderName"] = it }
+            createdAt?.let { map["createdAt"] = it }
+            editedAt?.let { map["editedAt"] = it }
+            inviteeId?.let { map["inviteeId"] = it }
+            displayName?.let { map["displayName"] = it }
+            contactId?.let { map["contactId"] = it }
             return map
         }
     

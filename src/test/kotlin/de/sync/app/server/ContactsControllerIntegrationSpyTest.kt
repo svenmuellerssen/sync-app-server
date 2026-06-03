@@ -10,18 +10,26 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.Neo4jContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Testcontainers
 @DisplayName("ContactsController Integration Tests (Spy-based)")
 class ContactsControllerIntegrationSpyTest {
 
@@ -31,9 +39,11 @@ class ContactsControllerIntegrationSpyTest {
     @Autowired private lateinit var streamRepository: ContactEventStreamRepository
     @Autowired private lateinit var eventRepository: ContactEventRepository
     @Autowired private lateinit var projectionRepository: ContactProjectionRepository
+    @Autowired private lateinit var driver: Driver
 
     @BeforeEach
     fun setup() {
+        driver.session().use { it.run("MATCH (n) DETACH DELETE n") }
         sessionRepository.deleteAll()
         sessionRepository.save(SessionEntity(token = TEST_TOKEN, accountName = TEST_ACCOUNT))
         sessionRepository.save(SessionEntity(token = BOB_TOKEN, accountName = BOB_ACCOUNT))
@@ -198,5 +208,24 @@ class ContactsControllerIntegrationSpyTest {
         const val BOB_ACCOUNT  = "bob"
         const val TEST_TOKEN   = "cci-test-token"
         const val BOB_TOKEN    = "cci-bob-token"
+
+        @Container @JvmStatic
+        val neo4j: Neo4jContainer<*> = Neo4jContainer("neo4j:5")
+            .withoutAuthentication()
+            .withReuse(true)
+
+        @Container @JvmStatic
+        val redis: GenericContainer<*> = GenericContainer("redis:7-alpine")
+            .withExposedPorts(6379)
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun properties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.neo4j.uri") { neo4j.boltUrl }
+            registry.add("spring.neo4j.authentication.username") { "neo4j" }
+            registry.add("spring.neo4j.authentication.password") { "" }
+            registry.add("spring.data.redis.host") { redis.host }
+            registry.add("spring.data.redis.port") { redis.getMappedPort(6379).toString() }
+        }
     }
 }

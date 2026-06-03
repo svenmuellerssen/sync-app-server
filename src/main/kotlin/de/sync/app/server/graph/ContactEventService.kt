@@ -56,13 +56,13 @@ class ContactEventService(
         }
 
         if (existingProjection != null && stream.lastClientUpdatedAt >= dto.lastUpdatedAt) {
-            return existingProjection // Stale - not stored
+            return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Stale - not stored
         }
 
         val incomingHash = computeContactHash(dto)
         val lastEventHash = extractHash(existingEvents.lastOrNull()?.payload)
         if (existingProjection != null && lastEventHash != null && lastEventHash == incomingHash) {
-            return existingProjection // Dedup - not stored
+            return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Dedup - not stored
         }
 
         val newEvents = if (existingProjection == null) {
@@ -72,14 +72,15 @@ class ContactEventService(
         }
 
         if (newEvents.isEmpty()) {
-            return existingProjection ?: ContactProjection(
-                projectionVersionId = UUID.randomUUID().toString(),
-                syncId = syncId,
-                lookupKey = dto.lookupKey ?: stream.lookupKey.orEmpty(),
-                accountName = accountName,
-                lastEventAt = stream.lastEventAt,
-                eventStream = stream,
-            ) // No new events - not stored
+            return existingProjection?.withLegacyProjectionId(accountName, projectionRepository)
+                ?: ContactProjection(
+                    projectionVersionId = UUID.randomUUID().toString(),
+                    syncId = syncId,
+                    lookupKey = dto.lookupKey ?: stream.lookupKey.orEmpty(),
+                    accountName = accountName,
+                    lastEventAt = stream.lastEventAt,
+                    eventStream = stream,
+                ) // No new events - not stored
         }
 
         stream.lookupKey = dto.lookupKey ?: stream.lookupKey
@@ -95,7 +96,8 @@ class ContactEventService(
         }
 
         val latestEvents = streamRepository.findEventsByAccountNameAndSyncId(accountName, savedStream.syncId)
-        return projector.projectFromEvents(savedStream, latestEvents) // Events stored
+        val latestProjection = projector.projectFromEvents(savedStream, latestEvents)
+        return persistLegacyProjection(latestProjection) // Events stored
     }
 
     fun getContactEventStreams(
@@ -129,7 +131,8 @@ class ContactEventService(
                             if (payloadNode.isObject) {
                                 (payloadNode as com.fasterxml.jackson.databind.node.ObjectNode).remove("_hash")
                             }
-                            objectMapper.treeToValue(payloadNode, Any::class.java) ?: mapOf<String, Any>()
+                            if (event.eventType == "CONTACT_CREATED") payloadNode.toString()
+                            else objectMapper.treeToValue(payloadNode, Any::class.java) ?: mapOf<String, Any>()
                         }
                     } catch (ex: Exception) {
                         logger.warn("Failed to parse event payload for {}", event.eventType, ex)
@@ -137,7 +140,7 @@ class ContactEventService(
                     }
                     
                     ContactEventDto(
-                        eventType = event.eventType.orEmpty(),
+                        eventType = toLegacyResponseEventType(event.eventType.orEmpty()),
                         payload = payload,
                         timestamp = event.timestamp ?: 0L,
                         eventVersionId = event.eventVersionId.orEmpty(),
@@ -209,7 +212,7 @@ class ContactEventService(
 
                 ContactEventStreamDto(
                     syncId = stream.syncId,
-                    lookupKey = stream.lookupKey,
+                    lookupKey = resolveLookupKey(stream, events, accountName),
                     lastEventAt = stream.lastEventAt,
                     eventCount = events.size,
                     events = contactEventDtos,
@@ -251,6 +254,9 @@ class ContactEventService(
         stream.lastEventAt = now
         stream.eventCount += 1
         streamRepository.save(stream)
+        projectionRepository.findCurrentByAccountNameAndSyncId(accountName, stream.syncId)
+            ?.id
+            ?.let { projectionRepository.setDeletedAt(it, now) }
         return true
     }
 
@@ -301,7 +307,7 @@ class ContactEventService(
 
         dto.phoneNumbers.forEach { phone ->
             events += buildEventNode(
-                "ADD_CONTACT_PHONE",
+                "PHONE_ADDED",
                 PhoneAddedEvent(
                     syncId = syncId,
                     accountName = accountName,
@@ -317,7 +323,7 @@ class ContactEventService(
 
         dto.emailAddresses.forEach { email ->
             events += buildEventNode(
-                "ADD_CONTACT_EMAIL",
+                "EMAIL_ADDED",
                 EmailAddedEvent(
                     syncId = syncId,
                     accountName = accountName,
@@ -424,14 +430,14 @@ class ContactEventService(
         (incomingPhones.keys - existingPhones.keys).sorted().forEach { number ->
             val phone = incomingPhones.getValue(number)
             events += buildEventNode(
-                "ADD_CONTACT_PHONE",
+                "PHONE_ADDED",
                 PhoneAddedEvent(syncId, accountName, eventTimestamp++, UUID.randomUUID().toString(), phone.number, phone.type, phone.label),
                 hash,
             )
         }
         (existingPhones.keys - incomingPhones.keys).sorted().forEach { number ->
             events += buildEventNode(
-                "DELETE_CONTACT_PHONE",
+                "PHONE_REMOVED",
                 PhoneRemovedEvent(syncId, accountName, eventTimestamp++, UUID.randomUUID().toString(), number),
                 hash,
             )
@@ -453,14 +459,14 @@ class ContactEventService(
         (incomingEmails.keys - existingEmails.keys).sorted().forEach { address ->
             val email = incomingEmails.getValue(address)
             events += buildEventNode(
-                "ADD_CONTACT_EMAIL",
+                "EMAIL_ADDED",
                 EmailAddedEvent(syncId, accountName, eventTimestamp++, UUID.randomUUID().toString(), email.address, email.type, email.label),
                 hash,
             )
         }
         (existingEmails.keys - incomingEmails.keys).sorted().forEach { address ->
             events += buildEventNode(
-                "DELETE_CONTACT_EMAIL",
+                "EMAIL_REMOVED",
                 EmailRemovedEvent(syncId, accountName, eventTimestamp++, UUID.randomUUID().toString(), address),
                 hash,
             )
@@ -596,6 +602,15 @@ class ContactEventService(
             ?.takeIf { it.isNotBlank() }
     }
 
+    private fun persistLegacyProjection(projection: ContactProjection): ContactProjection {
+        projectionRepository.findCurrentByAccountNameAndSyncId(projection.accountName, projection.syncId)
+            ?.id
+            ?.let { projectionRepository.setDeletedAt(it, projection.lastEventAt) }
+
+        val savedLegacy = projectionRepository.save(projection.toLegacyNode().copy(id = null))
+        return projection.withLegacyProjectionId(savedLegacy.id)
+    }
+
     private fun buildEventNode(
         eventType: String,
         event: ContactEvent,
@@ -686,4 +701,46 @@ class ContactEventService(
     private fun imKey(im: ImDtoRequest): String = listOf(im.handle, im.protocol.toString(), im.customProtocol).joinToString("|") { it ?: "" }
     private fun addressKey(street: String?, city: String?, region: String?, postCode: String?, country: String?, type: Int, label: String?): String =
         listOf(street, city, region, postCode, country, type.toString(), label).joinToString("|") { it ?: "" }
+}
+
+private fun ContactProjection.withLegacyProjectionId(
+    accountName: String,
+    projectionRepository: ContactProjectionRepository,
+): ContactProjection = withLegacyProjectionId(
+    projectionRepository.findCurrentByAccountNameAndSyncId(accountName, syncId)?.id,
+)
+
+private fun ContactProjection.withLegacyProjectionId(legacyId: Long?): ContactProjection = ContactProjection(
+    id = legacyId ?: id,
+    projectionVersionId = projectionVersionId,
+    syncId = syncId,
+    lookupKey = lookupKey,
+    accountName = accountName,
+    projectedAt = projectedAt,
+    lastEventAt = lastEventAt,
+    deletedAt = deletedAt,
+    displayName = displayName,
+    givenName = givenName,
+    middleName = middleName,
+    familyName = familyName,
+    namePrefix = namePrefix,
+    nameSuffix = nameSuffix,
+    phoneticGivenName = phoneticGivenName,
+    phoneticMiddleName = phoneticMiddleName,
+    phoneticFamilyName = phoneticFamilyName,
+    notes = notes,
+    phoneNumbers = phoneNumbers.toMutableList(),
+    emailAddresses = emailAddresses.toMutableList(),
+    postalAddresses = postalAddresses.toMutableList(),
+    organization = organization,
+    instantMessengers = instantMessengers.toMutableList(),
+    eventStream = eventStream,
+)
+
+private fun toLegacyResponseEventType(eventType: String): String = when (eventType) {
+    "PHONE_ADDED" -> "ADD_CONTACT_PHONE"
+    "PHONE_REMOVED" -> "DELETE_CONTACT_PHONE"
+    "EMAIL_ADDED" -> "ADD_CONTACT_EMAIL"
+    "EMAIL_REMOVED" -> "DELETE_CONTACT_EMAIL"
+    else -> eventType
 }

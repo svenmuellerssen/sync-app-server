@@ -81,6 +81,21 @@ class BookingEventProjector {
                         booking = booking.copy(messages = booking.messages + message)
                     }
                 }
+                "MESSAGE_EDITED" -> {
+                    if (booking != null && event.messageId != null) {
+                        val msgId = event.messageId
+                        booking = booking.copy(
+                            messages = booking.messages.map { msg ->
+                                if (msg.messageId == msgId) {
+                                    msg.copy(
+                                        content = event.content ?: msg.content,
+                                        editedAt = event.editedAt
+                                    )
+                                } else msg
+                            }
+                        )
+                    }
+                }
                 "MESSAGE_DELETED" -> {
                     if (booking != null) {
                         val messageId = event.payload["messageId"] as String

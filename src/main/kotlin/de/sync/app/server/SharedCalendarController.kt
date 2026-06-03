@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*
 import java.util.UUID
 
 data class CreateSharedCalendarRequest(val name: String, val color: Int? = null)
-data class JoinSharedCalendarRequest(val inviteCode: String)
+data class JoinSharedCalendarRequest(val inviteCode: String? = null, val code: String? = null)
 data class SharedCalendarDto(
     val calendarId: String,
     val name: String,
@@ -115,7 +115,9 @@ class SharedCalendarController(
         @RequestBody request: JoinSharedCalendarRequest,
     ): ResponseEntity<SharedCalendarDto> {
         val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
-        val invite = sharedCalendarInviteRepository.findById(request.inviteCode).orElse(null)
+        val effectiveCode = request.inviteCode ?: request.code
+            ?: return ResponseEntity.status(400).build()
+        val invite = sharedCalendarInviteRepository.findById(effectiveCode).orElse(null)
             ?: return ResponseEntity.status(404).build()
 
         val cal = sharedCalendarRepository.findByCalendarIdAndDeletedAtIsNull(invite.calendarId)
@@ -123,13 +125,13 @@ class SharedCalendarController(
 
         if (cal.createdBy == accountName) {
             // Owner rejoining via invite code — skip, but consume the code
-            sharedCalendarInviteRepository.deleteById(request.inviteCode)
+            sharedCalendarInviteRepository.deleteById(effectiveCode)
             return ResponseEntity.ok(cal.toDto())
         }
         if (cal.members.none { it.username == accountName }) {
             sharedCalendarRepository.addMemberByUsername(cal.calendarId, accountName)
         }
-        sharedCalendarInviteRepository.deleteById(request.inviteCode)
+        sharedCalendarInviteRepository.deleteById(effectiveCode)
         return ResponseEntity.ok(cal.toDto())
     }
 

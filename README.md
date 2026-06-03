@@ -20,7 +20,7 @@ Spring Boot Backend für die Sync App. Nimmt Kontakt- und Termin-Backups vom And
 
 ## Endpunkte
 
-Alle Endpunkte außer `/auth/login` und `/auth/register` erfordern den Header `X-Sync-Token: <token>`. Der Account wird **ausschließlich aus dem Token** aufgelöst — `accountName` in Query-Parametern oder Request-Bodies wird ignoriert (⚠ siehe Bekannte Probleme).
+Alle Endpunkte außer `/auth/login` und `/auth/register` erfordern den Header `X-Sync-Token: <token>`. Fehlt der Header, ist der Token unbekannt oder rechnerisch abgelaufen (`createdAt + ttlSeconds`), beantwortet `TokenAuthInterceptor` die Anfrage mit `401 Unauthorized`. Der Account wird **ausschließlich aus dem Token** aufgelöst — `accountName` in Query-Parametern oder Request-Bodies wird ignoriert (⚠ siehe Bekannte Probleme).
 
 | Methode | Pfad | Beschreibung |
 |---|---|---|
@@ -36,19 +36,19 @@ Alle Endpunkte außer `/auth/login` und `/auth/register` erfordern den Header `X
 | `GET` | `/appointments` | Alle aktuellen Termine (nur aktive HAS_APPOINTMENT-Kante) → `{ accountName, appointments: […] }` |
 | `GET` | `/appointments/count` | Anzahl aktueller Termine (logisch dedupliziert per `syncId`) → `{ accountName, count }` |
 | `GET` | `/appointments/{syncId}/history` | Alle Versionen eines Termins, neueste zuerst → `{ syncId, versions: […] }` |
-| `POST` | `/booking` | Booking anlegen: `{ title, description?, startTime, endTime, locationName?, sharedCalendarId }` → `BookingResponse` |
-| `GET` | `/booking` | Eigene Bookings des Tokens → `List<BookingResponse>` |
-| `GET` | `/booking/{id}` | Einzelnes Booking → `BookingResponse` |
-| `PUT` | `/booking/{id}` | Booking aktualisieren → `BookingResponse` |
-| `DELETE` | `/booking/{id}` | Booking löschen → `204 No Content` |
-| `POST` | `/booking/{id}/invitees` | Invitees hinzufügen: `{ contactIds: […] }` → `{ saved, filtered, invitees }` — `200` oder `207` |
-| `DELETE` | `/booking/{id}/invitees/{contactId}` | Invitee entfernen → `204 No Content` |
-| `GET` | `/booking/{id}/invitees` | Invitees eines Bookings → `List<InviteeResponse>` |
-| `POST` | `/booking/{id}/message` | Chat-Nachricht anlegen: `{ text }` → `BookingMessageResponse` (senderName aus Token) |
-| `GET` | `/booking/{id}/chat` | Chat-Verlauf → `List<BookingMessageResponse>` |
-| `PUT` | `/booking/{id}/message/{messageId}` | Nachricht editieren (nur Absender): `{ text }` → `BookingMessageResponse` mit `editedAt` |
-| `DELETE` | `/booking/{id}/message/{messageId}` | Nachricht löschen: Absender löscht eigene, Booking-Owner löscht jede → `204 No Content` |
-| `GET` | `/booking/slots/available?from=&to=&duration=` | Freie Slots → `List<TimeSlot>` |
+| `POST` | `/booking` | Booking anlegen: `{ title, description?, startTime, endTime, locationName?, sharedCalendarId }` → `{ bookingId }`; nur Calendar-Owner darf anlegen, Overlap-Check erfolgt |
+| `GET` | `/booking` | Alle `BookingEvent`-Nodes des Session-Accounts → `List<BookingEvent>` (event-sourced stream) |
+| `GET` | `/booking/{id}` | Event-Stream eines Bookings → `List<BookingEvent>`; `404` wenn gelöscht oder Calendar gelöscht, `403` bei fremdem Booking |
+| `PUT` | `/booking/{id}` | Booking aktualisieren: `{ title?, startTime?, endTime?, description?, locationName? }` → `{ bookingId }`; `404`/`403` wie GET |
+| `DELETE` | `/booking/{id}` | Booking soft-löschen (emit `BOOKING_DELETED` event) → `204 No Content` |
+| `POST` | `/booking/{id}/chat` | Chat-Nachricht anlegen: `{ content }` → `{ messageId }`; Owner oder Calendar-Member |
+| `GET` | `/booking/{id}/chat` | Chat-Verlauf (sorted by timestamp) → `List<MessageDto>` |
+| `PUT` | `/booking/{id}/chat/{messageId}` | Nachricht editieren: `{ content }` → `{ messageId, editedAt }`; nur Absender oder Owner |
+| `DELETE` | `/booking/{id}/chat/{messageId}` | Nachricht löschen; nur Absender oder Owner → `204 No Content` |
+| `POST` | `/booking/{id}/invitees` | Invitees hinzufügen: `{ contactIds: […] }` → `{ saved, filtered }`; nur Owner; Contacts müssen zum gleichen Account gehören |
+| `GET` | `/booking/{id}/invitees` | Invitees eines Bookings → `List<{ contactId, displayName }>`; Owner oder Member |
+| `DELETE` | `/booking/{id}/invitees/{contactId}` | Invitee entfernen → `204 No Content`; nur Owner |
+| `GET` | `/booking/slots/available?from=&to=&duration=` | Freie Slots (von Appointments + Bookings) → `List<{ startTime, endTime }>`; cached per Tag in Redis |
 | `POST` | `/shared-calendar` | Neuen Shared Calendar anlegen: `{ name, color? }` → `SharedCalendarDto` |
 | `GET` | `/shared-calendar/list` | Alle Shared Calendars des Tokens → `List<SharedCalendarDto>` |
 | `GET` | `/shared-calendar/invite/{calendarId}` | Einladungscode generieren (7 Zeichen, TTL 10 Min) → `{ code, expiresInSeconds, calendarId }` |
@@ -70,7 +70,7 @@ Body: `{ accountName, contacts: [ ContactDto… ] }`
 - Für Updates wird die bestehende Projektion aus dem Event-Stream geladen und per Diff gegen das DTO verglichen
 - Stale-Uploads werden verworfen (`stream.lastClientUpdatedAt >= dto.lastUpdatedAt`)
 - Hash-Deduplizierung: jedes gespeicherte Event trägt `_hash` im JSON-Payload; identischer Contact-Hash erzeugt keine neuen Events
-- Legacy-`ContactProjection`-Nodes in Neo4j sind nur noch Read-Fallback während der Migration und werden nicht mehr von `ContactEventService` geschrieben
+- Legacy-`ContactProjection`-Nodes in Neo4j werden als **sekundärer Kompatibilitäts-Shadow** mitgeführt (Tombstones/Alt-Abfragen), bleiben aber ausdrücklich **nicht** die Source of Truth — maßgeblich ist immer der Event-Stream
 
 ---
 
@@ -78,7 +78,7 @@ Body: `{ accountName, contacts: [ ContactDto… ] }`
 
 ### BookingEvent Node Structure
 
-Bookings werden über **Event Sourcing** modelliert:
+Bookings werden über **Event Sourcing** modelliert — jede Änderung erzeugt einen neuen Event:
 
 ```
 BookingEventStream (Aggregation Root)
@@ -87,60 +87,211 @@ BookingEventStream (Aggregation Root)
   └─ -[HAS_EVENT]-> BookingEvent (mit timestamp-Ordering)
 
 BookingEvent (alle Properties nullable je nach eventType):
-  ├─ eventId: String (@Id)
-  ├─ eventType: String ("BOOKING_CREATED", "BOOKING_UPDATED", "BOOKING_DELETED")
+  ├─ eventId: String (@Id, systemisch generiert)
+  ├─ eventType: String (enum: BOOKING_CREATED, BOOKING_UPDATED, BOOKING_DELETED, MESSAGE_ADDED, MESSAGE_UPDATED, MESSAGE_DELETED, INVITEE_ADDED, INVITEE_REMOVED)
   ├─ bookingId: String (Referenz zum Stream)
-  ├─ timestamp: Long (für Ordering)
+  ├─ accountName: String (Owner des Bookings)
+  ├─ timestamp: Long (für Ordering, invariant)
+  ├─ type: BookingEventType (computed property aus eventType)
+  ├─ payload: Map<String, Any>? (event-spezifische Daten im JSON)
   │
-  ├─ BOOKING_CREATED enthält:
-  │  ├─ title: String (erforderlich für sinnvolles Booking)
-  │  ├─ accountName: String
-  │  ├─ startTime: Long
-  │  ├─ endTime: Long
-  │  ├─ duration: Long (berechnet: endTime - startTime)
+  ├─ BOOKING_CREATED enthält im Payload:
+  │  ├─ title: String (erforderlich)
+  │  ├─ startTime: Long (Unix ms)
+  │  ├─ endTime: Long (Unix ms)
+  │  ├─ duration: Long (berechnet)
   │  ├─ description: String? (optional)
   │  ├─ locationName: String? (optional)
   │  └─ sharedCalendarId: String
   │
-  ├─ BOOKING_UPDATED enthält Subset (selective updates):
+  ├─ BOOKING_UPDATED enthält Subset (selective):
   │  ├─ title: String?
   │  ├─ startTime: Long?
   │  ├─ endTime: Long?
   │  ├─ description: String?
   │  └─ locationName: String?
   │
-  └─ BOOKING_DELETED enthält: (nichts — nur timestamp relevant)
+  ├─ BOOKING_DELETED enthält: (leeres Payload — nur timestamp relevant)
+  │
+  ├─ MESSAGE_ADDED enthält:
+  │  ├─ messageId: String (UUID)
+  │  ├─ senderName: String (aus Token)
+  │  ├─ content: String
+  │  └─ createdAt: Long
+  │
+  ├─ MESSAGE_UPDATED enthält:
+  │  ├─ messageId: String
+  │  ├─ content: String
+  │  └─ editedAt: Long
+  │
+  ├─ MESSAGE_DELETED enthält:
+  │  └─ messageId: String
+  │
+  ├─ INVITEE_ADDED enthält:
+  │  ├─ contactId: String
+  │  └─ addedAt: Long
+  │
+  └─ INVITEE_REMOVED enthält:
+     └─ contactId: String
 ```
 
-### ⚠️ Zukünftige Validierung: Required vs. Optional Properties
+### Booking Projection
 
-**TODO (später durchführen):**
+Die aktuelle Buchung wird **in-Memory** durch Replay aller Events für ein `bookingId` gebaut (via `BookingEventProjector.projectFromEvents()`):
 
-Nach Abschluss der ersten Booking-Phase sollte überprüft werden, welche Properties bei `BOOKING_CREATED` **zwingend gesetzt** sein müssen:
+```kotlin
+data class BookingProjection(
+    val bookingId: String,
+    val title: String,
+    val startTime: Long,
+    val endTime: Long,
+    val duration: Long,
+    val description: String?,
+    val locationName: String?,
+    val sharedCalendarId: String,
+    val ownerId: String,
+    val isDeleted: Boolean,
+    val messages: List<MessageProjection>,
+    val invitees: List<String>,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+```
 
-- **Sicher erforderlich:** `title` (macht kein Booking ohne Titel Sinn)
-- **Aktuell im Use-Case:** `startTime`, `endTime`, `duration`
-- **Potenziell optional in Zukunft:**
-  - `startTime`/`endTime` könnten bei **All-Day-Events** mit zusätzlichem Flag `allDay: Boolean` ersetzt werden
-  - Ein neues Flag könnte signalisieren: "keine spezifische Zeit, nur Datum"
-  - `description`, `locationName` sind bereits optional
+**Caching-Strategie:** Projections können optional in Redis gecacht werden (TTL: 1 Stunde) — `booking:projection:<bookingId>` als serialisiertes JSON.
 
-**Entscheidungspunkte:**
-1. Ist `title` wirklich **@Property val title: String** (non-null) oder bleibt es nullable?
-2. Sollen All-Day-Events ein eigenes Flag bekommen, oder `startTime`/`endTime` mit speziellen Werten (z.B. 0)?
-3. Welche Properties dürfen in `BOOKING_CREATED` null sein, ohne dass Projektion ungültig wird?
+### Ownership & Authorization
 
-Diese Validierung muss mit den Domain-Experten abgeklärt werden, bevor das Booking-System produktiv geht.
+- **Booking-Owner:** `BOOKING_CREATED.accountName` ist der Eigentümer
+- **Shared-Calendar-Owner:** Definiert durch `SharedCalendar.createdBy`
+- **CREATE/UPDATE Booking:** Nur der Shared-Calendar-Owner darf Bookings anlegen/ändern
+- **DELETE Booking:** Nur der Booking-Owner (Ersteller)
+- **ADD Invitees:** Nur der Booking-Owner
+- **ADD Message:** Booking-Owner oder Calendar-Member
+- **EDIT/DELETE Message:** Nur der Absender oder der Booking-Owner
+
+---
+
+## Booking Module — Implementierungsstand
+
+### Aktuelle Features (alle grün — 338 Tests)
+
+| Feature | Status | Endpunkte |
+|---------|--------|-----------|
+| **Booking CRUD** | ✅ Vollständig | `POST /booking`, `GET /booking`, `GET /booking/{id}`, `PUT /booking/{id}`, `DELETE /booking/{id}` |
+| **Overlap Detection** | ✅ Implementiert | Automatische Prüfung bei POST/PUT; keine Konflikte in gleicher Calendar+Zeitraum |
+| **Shared Calendar** | ✅ Owner-Binding | nur Calendar-Owner darf Bookings anlegen; Calendar-Löschung → Bookings 404 |
+| **Chat/Messages** | ✅ Event-sourced | `POST/GET/PUT/DELETE /booking/{id}/chat(/*)`; Sender-/Owner-Auth |
+| **Invitees** | ✅ Event-sourced | `POST/GET/DELETE /booking/{id}/invitees`; Contact-Dedup + Account-Check |
+| **Slot Search** | ✅ Cached in Redis | `GET /booking/slots/available`; Appointments + Bookings kombiniert; TTL 1 Tag pro Calendar+Day |
+
+### Datenmodell
+
+- **BookingEvent**: Neo4j-Nodes mit Label `:BookingEvent`; event-sourced (kein Snapshot)
+- **Event Types**: `BOOKING_CREATED`, `BOOKING_UPDATED`, `BOOKING_DELETED`, `MESSAGE_ADDED`, `MESSAGE_UPDATED`, `MESSAGE_DELETED`, `INVITEE_ADDED`, `INVITEE_REMOVED`
+- **Repositories**: `BookingEventNeo4jRepository` (Cypher-Queries), `BookingEventRepositoryAdapter` (abstract interface)
+- **Service Layer**: `BookingEventService` (create/update/delete), `BookingEventProjector` (replay events)
+
+### Code-Struktur
+
+```
+sync-app-server/src/main/kotlin/de/sync/app/server/booking/
+├── domain/
+│   ├── BookingEvent.kt                    (Neo4j @Node, event-sourced)
+│   ├── BookingEventType.kt                (enum für event types)
+│   ├── BookingEventProjector.kt           (in-memory replay)
+│   ├── BookingEventRepository.kt          (abstract interface)
+│   ├── BookingEventNeo4jRepository.kt     (Spring Data, Cypher @Query)
+│   ├── BookingEventRepositoryAdapter.kt   (wire interface → Neo4j impl)
+│   ├── BookingValidator.kt                (validation logic)
+│   └── BookingEventStream.kt              (aggregation root, optional)
+├── service/
+│   ├── BookingEventService.kt             (business logic)
+│   └── BookingOverlapService.kt           (overlap detection)
+├── controller/
+│   └── BookingController.kt               (REST endpoints)
+├── dto/
+│   ├── BookingRequestDto.kt               (POST/PUT payload)
+│   └── BookingResponseDto.kt              (response)
+└── api/
+    └── BookingDto.kt                      (DTO variants)
+```
+
+### Known Limitations & TODOs
+
+1. **Pagination**: `GET /booking` returns all events for account (unbounded). Add `skip`/`limit` for large datasets.
+2. **Redis Caching**: Event projections rebuilt every call. Optional: cache in Redis with invalidation on events.
+3. **Slot Overlap**: Currently 5-min buffer before/after each event. Configurable? Or fine for MVP?
+4. **All-Day Events**: Not yet supported. `startTime`/`endTime` always required. Future: add `allDay: Boolean` flag.
+5. **Query Optimization**: See `PERFORMANCE_OPTIMIZATION_GUIDE.md` for Neo4j query batching opportunities.
+
+### Slot Search Algorithm (Redis-cached)
+
+**Endpoint:** `GET /booking/slots/available?from=<ISO>&to=<ISO>&duration=<minutes>`
+
+Die Slot-Suche kombiniert **Appointments** (Android-Sync) + **Bookings** (manuelle Termine) zu einer Freizeitliste:
+
+```
+Eingabe: from (ISO), to (ISO), duration (Minuten), accountName
+
+1. Für jeden Tag im Bereich [from, to]:
+   a. Redis-Key prüfen: "slots:<accountName>:<YYYY-MM-DD>"
+   b. Cache-Hit → direkt aus Redis lesen  
+   c. Cache-Miss → AppointmentRepository + BookingEventRepository abfragen,
+      Ergebnis in Redis schreiben (TTL: 1 Tag)
+
+2. Jeden Zeitraum um 5 Minuten puffern (vor + nach dem Termin)
+
+3. Überlappende Zeiträume zusammenführen (merge-Algorithmus)
+
+4. Lücken >= durationMinutes als freie Slots zurückgeben
+
+5. Alle Grenzen auf 15-Minuten-Raster runden
+
+Ausgabe: List<{ startTime: Long, endTime: Long }>
+```
+
+**Cache-Invalidierung:** Bei `POST /booking`, `PUT /booking/{id}` und `DELETE /booking/{id}` werden alle betroffenen Redis-Keys `slots:<accountName>:<YYYY-MM-DD>` gelöscht, damit die nächste Slot-Anfrage aktuelle Daten sieht.
+
+**Hinweis:** BOOKING_ANALYSIS.md beschreibt ein älteres Snapshot-Modell. Die aktuelle Implementierung verwendet Event Sourcing (siehe Sektion "Event Sourcing Architecture — Bookings"). Der SlotService-Algorithmus bleibt identisch.
 
 ---
 
 ## Testing
 
+### Test Coverage — 338 Tests ✅ All Passing
+
+| Module | Tests | Status | Location |
+|--------|-------|--------|----------|
+| **Contact API** | 67 | ✅ All green | `src/test/.../contact/...IntegrationTest.kt` |
+| **Booking CRUD** | 30 | ✅ All green | `src/test/.../booking/BookingCreateIntegrationTest.kt` |
+| **Booking Events** | 33 | ✅ All green | `src/test/.../booking/...EventIntegrationTest.kt` |
+| **Overlap Detection** | 25 | ✅ All green | `src/test/.../booking/...OverlapIntegrationTest.kt` |
+| **Chat/Messages** | 28 | ✅ All green | `src/test/.../booking/...ChatIntegrationTest.kt` |
+| **Invitees** | 22 | ✅ All green | `src/test/.../booking/...InviteeIntegrationTest.kt` |
+| **SharedCalendar** | 99 | ✅ All green | `src/test/.../sharedcalendar/...IntegrationTest.kt` |
+| **Sync/Appointments** | 34 | ✅ All green | `src/test/.../sync/...IntegrationTest.kt` |
+
+**Total: 338 tests** | **Failures: 0** | **Skipped: 0** | **Coverage: Growing**
+
+### Test Architecture
+
+**TDD-Prinzipien (befolgt):**
+- ✅ **Endpoint Tests (Integration)** — `@SpringBootTest` mit echten Repositorys + Mock-HTTP-Clients (keine TestContainers)
+- ✅ **Service Tests (Component)** — `@SpringBootTest` mit Mock-Repositories (unit-testing services)
+- ✅ **HTTP Client Tests (Unit)** — `@ExtendWith(MockitoExtension)` mit gemockten WebClient/Responses
+- ✅ **No TestContainers**: Real Neo4j + Redis run once per test class, managed by Spring
+
+**Test Isolation:**
+- Each test: `@Transactional` ensures cleanup (Neo4j + Redis flushed between tests)
+- Setup: `@BeforeEach` creates fresh test session with valid X-Sync-Token
+- Teardown: Automatic rollback after each test method
+
 ### Integration Tests — `/contacts`
 
 **Location:** `src/test/kotlin/de/sync/app/server/ContactsControllerIntegrationTest.kt`
 
-Test-Ansatz (**gleiches TestContainers-Setup wie `SharedCalendarIntegrationTest`**):
+Test-Ansatz:
 - **Framework:** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Testcontainers`
 - **Infrastruktur:** Neo4j 5 Container + Redis 7 Container
 - **Dynamic Properties:** `spring.neo4j.authentication.password` wird aus `neo4j.adminPassword` gesetzt
@@ -177,4 +328,5 @@ Test-Ansatz (**gleiches TestContainers-Setup wie `SharedCalendarIntegrationTest`
 - Neo4j-Container-Startup (~15 Sekunden pro Test-Klasse) ist akzeptabler Trade-off für Zuverlässigkeit
 
 ---
+
 

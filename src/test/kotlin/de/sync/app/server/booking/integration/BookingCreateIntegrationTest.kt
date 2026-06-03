@@ -2,12 +2,14 @@ package de.sync.app.server.booking.integration
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import de.sync.app.server.booking.domain.BookingEventNeo4jRepository
+import de.sync.app.server.booking.domain.BookingEvent
 import de.sync.app.server.booking.domain.BookingEventType
 import de.sync.app.server.cache.SessionEntity
 import de.sync.app.server.cache.SessionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import de.sync.app.server.graph.SharedCalendarNode
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -57,59 +59,65 @@ class BookingCreateIntegrationTest {
     
     private lateinit var validToken: String
 
+    @AfterEach
+    fun cleanup() {
+        // Delete test data after each test so next test gets fresh data
+        bookingEventRepository.deleteAll()
+        sharedCalendarRepository.deleteAll()
+        sessionRepository.deleteAll()
+    }
+
     @BeforeEach
     fun setup() {
-        // Initialize test calendars once for the entire test suite
-        if (!testDataInitialized) {
-            // Create active calendar for success tests
-            val activeCalendar = SharedCalendarNode(
-                calendarId = "550e8400-e29b-41d4-a716-446655440000",
-                name = "Active Test Calendar",
-                color = 0xFF4CAF50.toInt(),
-                createdAt = System.currentTimeMillis(),
-                createdBy = "test-account",
-                deletedAt = null
-            )
-            sharedCalendarRepository.save(activeCalendar)
-            
-            // Create soft-deleted calendar for deletion test
-            val deletedCalendar = SharedCalendarNode(
-                calendarId = "550e8400-e29b-41d4-a716-446655440001",
-                name = "Deleted Test Calendar",
-                color = 0xFF4CAF50.toInt(),
-                createdAt = System.currentTimeMillis() - 20000,
-                createdBy = "test-account",
-                deletedAt = System.currentTimeMillis() - 10000
-            )
-            sharedCalendarRepository.save(deletedCalendar)
-            
-            // Create reference booking for overlap tests (1000000-2000000)
-            val referenceBooking = bookingEventRepository.save(BookingEvent(
-                bookingId = "550e8400-e29b-41d4-a716-446655440100",
-                type = BookingEventType.BOOKING_CREATED,
-                accountName = "test-account",
-                sharedCalendarId = "550e8400-e29b-41d4-a716-446655440000",
-                timestamp = System.currentTimeMillis(),
-                eventVersionId = "v1",
-                source = "test",
-                title = "Reference Booking",
-                startTime = 1000000L,
-                endTime = 2000000L,
-                description = null,
-                locationName = null,
-                invitees = null
-            ))
-            
-            testDataInitialized = true
-        }
+        // Create calendars for testing
+        val activeCalendar = SharedCalendarNode(
+            calendarId = "550e8400-e29b-41d4-a716-446655440000",
+            name = "Active Test Calendar",
+            color = 0xFF4CAF50.toInt(),
+            createdAt = System.currentTimeMillis(),
+            createdBy = "test-account",
+            deletedAt = null
+        )
+        sharedCalendarRepository.save(activeCalendar)
         
-        // Create a valid session token for testing
+        val deletedCalendar = SharedCalendarNode(
+            calendarId = "550e8400-e29b-41d4-a716-446655440001",
+            name = "Deleted Test Calendar",
+            color = 0xFF4CAF50.toInt(),
+            createdAt = System.currentTimeMillis() - 20000,
+            createdBy = "test-account",
+            deletedAt = System.currentTimeMillis() - 10000
+        )
+        sharedCalendarRepository.save(deletedCalendar)
+        
+        // Create a valid session token for testing (fresh per test)
         validToken = "test-token-${System.currentTimeMillis()}"
         val session = SessionEntity(
             token = validToken,
             accountName = "test-account"
         )
         sessionRepository.save(session)
+
+        val outsiderSession = SessionEntity(
+            token = "outsider-token",
+            accountName = "outsider-account"
+        )
+        sessionRepository.save(outsiderSession)
+    }
+    
+    private fun createReferenceBooking() {
+        bookingEventRepository.save(BookingEvent(
+            bookingId = "550e8400-e29b-41d4-a716-446655440100",
+            eventType = BookingEventType.BOOKING_CREATED.toString(),
+            accountName = "test-account",
+            sharedCalendarId = "550e8400-e29b-41d4-a716-446655440000",
+            timestamp = System.currentTimeMillis(),
+            title = "Reference Booking",
+            startTime = 1000000L,
+            endTime = 2000000L,
+            description = null,
+            locationName = null
+        ))
     }
 
     @Test
@@ -389,7 +397,7 @@ class BookingCreateIntegrationTest {
 
         mockMvc.perform(
             post("/booking")
-                .header("X-Sync-Token", "invalid-token")
+                .header("X-Sync-Token", "outsider-token")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request))
         ).andExpect(status().isForbidden)
@@ -402,7 +410,7 @@ class BookingCreateIntegrationTest {
 
     @Test
     fun `1-6-1 POST booking with perfect overlap returns 409`() {
-        // Assumes existing booking 1000000-2000000
+        createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
             "startTime" to 1000000L,
@@ -420,6 +428,7 @@ class BookingCreateIntegrationTest {
 
     @Test
     fun `1-6-2 POST booking with partial overlap returns 409`() {
+        createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
             "startTime" to 1500000L,
@@ -437,6 +446,7 @@ class BookingCreateIntegrationTest {
 
     @Test
     fun `1-6-3 POST booking with startTime equals other endTime returns 409`() {
+        createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
             "startTime" to 2000000L,
@@ -454,6 +464,7 @@ class BookingCreateIntegrationTest {
 
     @Test
     fun `1-6-4 POST booking with endTime equals other startTime returns 409`() {
+        createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
             "startTime" to 500000L,
@@ -471,6 +482,7 @@ class BookingCreateIntegrationTest {
 
     @Test
     fun `1-6-5 POST booking with no overlap returns 201`() {
+        createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
             "startTime" to 3000000L,
@@ -755,4 +767,5 @@ class BookingCreateIntegrationTest {
         }
     }
 }
+
 

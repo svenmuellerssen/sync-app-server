@@ -28,6 +28,16 @@ class Neo4jIndexManager(private val driver: Driver) : ApplicationRunner {
     private val log = LoggerFactory.getLogger(Neo4jIndexManager::class.java)
 
     override fun run(args: ApplicationArguments) {
+        val session = try {
+            driver.session()
+        } catch (e: Exception) {
+            log.warn("Neo4j driver not available, skipping index setup: {}", e.message)
+            return
+        } ?: run {
+            log.warn("Neo4j driver returned null session, skipping index setup")
+            return
+        }
+
         val statements = listOf(
             // Contact
             "CREATE CONSTRAINT contact_versionId_unique IF NOT EXISTS FOR (n:Contact) REQUIRE n.versionId IS UNIQUE",
@@ -49,12 +59,12 @@ class Neo4jIndexManager(private val driver: Driver) : ApplicationRunner {
             "CREATE CONSTRAINT booking_bookingId_unique IF NOT EXISTS FOR (n:Booking) REQUIRE n.bookingId IS UNIQUE",
         )
 
-        driver.session().use { session ->
-            removeLegacyContactSyncIdUniqueConstraints(session)
+        session.use {
+            removeLegacyContactSyncIdUniqueConstraints(it)
             var created = 0
             for (stmt in statements) {
                 try {
-                    session.run(stmt).consume()
+                    it.run(stmt).consume()
                     created++
                 } catch (e: Exception) {
                     log.warn("Index/constraint statement failed (non-fatal): {} — {}", stmt, e.message)

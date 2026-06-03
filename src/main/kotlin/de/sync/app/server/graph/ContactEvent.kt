@@ -20,21 +20,21 @@ sealed class ContactEvent {
 // ===== Name & Identity Events =====
 
 data class ContactCreatedEvent(
-    override val syncId: String,
-    override val accountName: String,
-    override val timestamp: Long,
-    override val versionId: String,
-    val lookupKey: String,
-    val displayName: String?,
-    val givenName: String?,
-    val middleName: String?,
-    val familyName: String?,
-    val namePrefix: String?,
-    val nameSuffix: String?,
-    val phoneticGivenName: String?,
-    val phoneticMiddleName: String?,
-    val phoneticFamilyName: String?,
-    val notes: String?,
+    override val syncId: String = "",
+    override val accountName: String = "",
+    override val timestamp: Long = 0L,
+    override val versionId: String = "",
+    val lookupKey: String = "",
+    val displayName: String? = null,
+    val givenName: String? = null,
+    val middleName: String? = null,
+    val familyName: String? = null,
+    val namePrefix: String? = null,
+    val nameSuffix: String? = null,
+    val phoneticGivenName: String? = null,
+    val phoneticMiddleName: String? = null,
+    val phoneticFamilyName: String? = null,
+    val notes: String? = null,
 ) : ContactEvent()
 
 data class ContactNameChangedEvent(
@@ -56,21 +56,21 @@ data class ContactNameChangedEvent(
 // ===== Phone Events =====
 
 data class PhoneAddedEvent(
-    override val syncId: String,
-    override val accountName: String,
-    override val timestamp: Long,
-    override val versionId: String,
-    val number: String,
-    val type: Int,
-    val label: String?,
+    override val syncId: String = "",
+    override val accountName: String = "",
+    override val timestamp: Long = 0L,
+    override val versionId: String = "",
+    val number: String = "",
+    val type: Int = 0,
+    val label: String? = null,
 ) : ContactEvent()
 
 data class PhoneRemovedEvent(
-    override val syncId: String,
-    override val accountName: String,
-    override val timestamp: Long,
-    override val versionId: String,
-    val number: String,
+    override val syncId: String = "",
+    override val accountName: String = "",
+    override val timestamp: Long = 0L,
+    override val versionId: String = "",
+    val number: String = "",
 ) : ContactEvent()
 
 data class PhoneUpdatedEvent(
@@ -87,21 +87,21 @@ data class PhoneUpdatedEvent(
 // ===== Email Events =====
 
 data class EmailAddedEvent(
-    override val syncId: String,
-    override val accountName: String,
-    override val timestamp: Long,
-    override val versionId: String,
-    val address: String,
-    val type: Int,
-    val label: String?,
+    override val syncId: String = "",
+    override val accountName: String = "",
+    override val timestamp: Long = 0L,
+    override val versionId: String = "",
+    val address: String = "",
+    val type: Int = 0,
+    val label: String? = null,
 ) : ContactEvent()
 
 data class EmailRemovedEvent(
-    override val syncId: String,
-    override val accountName: String,
-    override val timestamp: Long,
-    override val versionId: String,
-    val address: String,
+    override val syncId: String = "",
+    override val accountName: String = "",
+    override val timestamp: Long = 0L,
+    override val versionId: String = "",
+    val address: String = "",
 ) : ContactEvent()
 
 data class EmailUpdatedEvent(

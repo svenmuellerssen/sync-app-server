@@ -1,6 +1,6 @@
 # Todo-Tests: sync-app-server (Spring Boot)
 
-Stand: 2026-05-26
+Stand: 2026-06-02
 
 ---
 
@@ -117,6 +117,7 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 | BCi13 | `GET /booking/slots/available` blendet gebuchte Fenster aus | Freie Slots vor/zwischen/nach Bookings | ✅ |
 
 **2026-05-26 Testfund:** BCi11 deckte ein SDN-Mappingproblem in `BookingRepository.updateMessage()` auf. Fix: Query liefert jetzt `count(m)` und der Controller lädt die aktualisierte Message danach erneut aus dem Booking.
+**2026-06-02 Testfund:** Ein vollständiger `./gradlew test`-Lauf zeigt weiterhin **unabhängige, bereits nicht zum 24er-Fehlerpaket gehörende** `AuthIntegrationTest`-Context-Fehler (`NoSuchBeanDefinitionException` beim Spring-Start). Die hier gefixten Contact-/Sync-/Booking-Regressionen bleiben davon unberührt.
 
 ---
 
@@ -172,6 +173,7 @@ Benötigt `@SpringBootTest` + Testcontainers (Neo4j + Redis) — analog `Appoint
 **Dateien:** `ContactEventProjectorTest.kt`, `ContactEventRepositoryIntegrationTest.kt`, `ContactEventServiceUploadIntegrationTest.kt`  
 **Stand:** ✅ grün  
 **2026-05-25 Regression:** `ContactEventServiceUploadIntegrationTest` erneut erfolgreich nach Umbau auf granulare Contact-Events + In-Memory-Projektion (`projectFromEvents`), inkl. ES-P1–ES-P4.
+**2026-06-02 Regression-Fix:** Die zuvor roten Gruppen `ContactsControllerTest`, `ContactEndpointIntegrationTest`, `ContactsControllerIntegrationSpyTest`, `ContactEventProjectorComponentTest`, `ContactsHistoryIntegrationTest`, `ContactEventServiceUploadIntegrationTest`, `SharedCalendarIntegrationTest` und `SyncControllerIntegrationTest` sind wieder ✅. Fixes: kanonische Contact-Event-Typen, Projector-Toleranz für Minimal-/Legacy-Payloads, `lookupKey`-Fallback, Kompatibilitäts-Shadow für `ContactProjection` und `404` für Bookings gelöschter Shared Calendars.
 
 | # | Testgruppe | Erwartung | Status |
 |---|---|---|---|

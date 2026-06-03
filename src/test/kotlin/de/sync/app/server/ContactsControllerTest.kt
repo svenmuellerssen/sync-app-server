@@ -1,6 +1,7 @@
 package de.sync.app.server
 
 import de.sync.app.server.graph.ContactEventService
+import de.sync.app.server.graph.ContactEventStreamRepository
 import de.sync.app.server.graph.ContactProjectionRepository
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
@@ -28,6 +29,9 @@ class ContactsControllerTest : EndpointTestSupport() {
     lateinit var projectionRepository: ContactProjectionRepository
 
     @MockBean
+    lateinit var streamRepository: ContactEventStreamRepository
+
+    @MockBean
     lateinit var slotService: SlotService
 
     @Test
@@ -46,6 +50,8 @@ class ContactsControllerTest : EndpointTestSupport() {
     @Test
     fun `get contact count returns 200`() {
         Mockito.`when`(projectionRepository.countByAccountNameAndNotDeleted(TEST_ACCOUNT))
+            .thenReturn(0L)
+        Mockito.`when`(streamRepository.countByAccountName(TEST_ACCOUNT))
             .thenReturn(0L)
 
         mockMvc.perform(

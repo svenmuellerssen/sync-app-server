@@ -1,5 +1,6 @@
 package de.sync.app.server.graph
 
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -71,11 +72,11 @@ class ContactEventProjector(
                     phoneticFamilyName = event.phoneticFamilyName
                 }
 
-                "ADD_CONTACT_PHONE" -> parseEvent(eventNode, PhoneAddedEvent::class.java)?.let { event ->
+                "PHONE_ADDED", "ADD_CONTACT_PHONE" -> parseEvent(eventNode, PhoneAddedEvent::class.java)?.let { event ->
                     phones[event.number] = PhoneNumberNode(number = event.number, type = event.type, label = event.label)
                 }
 
-                "DELETE_CONTACT_PHONE" -> parseEvent(eventNode, PhoneRemovedEvent::class.java)?.let { event ->
+                "PHONE_REMOVED", "DELETE_CONTACT_PHONE" -> parseEvent(eventNode, PhoneRemovedEvent::class.java)?.let { event ->
                     phones.remove(event.number)
                 }
 
@@ -84,11 +85,11 @@ class ContactEventProjector(
                     phones[event.newNumber] = PhoneNumberNode(number = event.newNumber, type = event.type, label = event.label)
                 }
 
-                "ADD_CONTACT_EMAIL" -> parseEvent(eventNode, EmailAddedEvent::class.java)?.let { event ->
+                "EMAIL_ADDED", "ADD_CONTACT_EMAIL" -> parseEvent(eventNode, EmailAddedEvent::class.java)?.let { event ->
                     emails[event.address] = EmailNode(address = event.address, type = event.type, label = event.label)
                 }
 
-                "DELETE_CONTACT_EMAIL" -> parseEvent(eventNode, EmailRemovedEvent::class.java)?.let { event ->
+                "EMAIL_REMOVED", "DELETE_CONTACT_EMAIL" -> parseEvent(eventNode, EmailRemovedEvent::class.java)?.let { event ->
                     emails.remove(event.address)
                 }
 
@@ -176,6 +177,7 @@ class ContactEventProjector(
         }
 
         return ContactProjection(
+            id = stream.id,
             projectionVersionId = UUID.randomUUID().toString(),
             syncId = stream.syncId,
             lookupKey = lookupKey,
@@ -248,7 +250,10 @@ class ContactEventProjector(
             if (payloadNode.isObject) {
                 (payloadNode as com.fasterxml.jackson.databind.node.ObjectNode).remove("_hash")
             }
-            objectMapper.treeToValue(payloadNode, clazz)
+            objectMapper
+                .copy()
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+                .treeToValue(payloadNode, clazz)
         } catch (ex: Exception) {
             logger.warn("Skipping malformed contact event {} for version {}", eventNode.eventType, eventNode.eventVersionId, ex)
             null

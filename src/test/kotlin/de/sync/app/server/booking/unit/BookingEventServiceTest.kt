@@ -39,12 +39,24 @@ class BookingEventServiceTest {
         override fun findByBookingId(bookingId: String): List<BookingEvent> {
             return savedEvents.filter { it.bookingId == bookingId }
         }
+
+        override fun findByAccountName(accountName: String): List<BookingEvent> {
+            return savedEvents.filter { it.accountName == accountName }
+        }
         
         override fun findByAccountNameAndSharedCalendarId(accountName: String, sharedCalendarId: String): List<BookingEvent> {
             return savedEvents.filter {
                 it.payload["accountName"] == accountName && 
                 it.metadata["sharedCalendarId"] == sharedCalendarId
             }
+        }
+
+        override fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent> {
+            return emptyList()
+        }
+
+        override fun findOverlappingBookingsExcluding(sharedCalendarId: String, startTime: Long, endTime: Long, excludeBookingId: String): List<BookingEvent> {
+            return emptyList()
         }
     }
     

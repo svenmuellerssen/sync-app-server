@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Configuration
 /**
  * Adapter that bridges the domain BookingEventRepository interface
  * with the Spring Data Neo4j BookingEventNeo4jRepository.
- * 
+ *
  * This allows BookingEventService to work with the abstract interface
  * while still persisting to Neo4j through Spring Data.
  */
@@ -34,9 +34,20 @@ class BookingEventRepositoryAdapter {
             return neo4jRepository.findByBookingId(bookingId)
         }
 
+        override fun findByAccountName(accountName: String): List<BookingEvent> {
+            return neo4jRepository.findByAccountName(accountName)
+        }
+
         override fun findByAccountNameAndSharedCalendarId(accountName: String, sharedCalendarId: String): List<BookingEvent> {
             return neo4jRepository.findByAccountNameAndSharedCalendarId(accountName, sharedCalendarId)
         }
+
+        override fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent> {
+            return neo4jRepository.findOverlappingBookings(sharedCalendarId, startTime, endTime)
+        }
+
+        override fun findOverlappingBookingsExcluding(sharedCalendarId: String, startTime: Long, endTime: Long, excludeBookingId: String): List<BookingEvent> {
+            return neo4jRepository.findOverlappingBookingsExcluding(sharedCalendarId, startTime, endTime, excludeBookingId)
+        }
     }
 }
-

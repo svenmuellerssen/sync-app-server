@@ -1,24 +1,40 @@
 package de.sync.app.server.booking.integration
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import de.sync.app.server.booking.domain.BookingEvent
+import de.sync.app.server.booking.domain.BookingEventNeo4jRepository
+import de.sync.app.server.booking.domain.BookingEventType
+import de.sync.app.server.cache.SessionEntity
+import de.sync.app.server.cache.SessionRepository
+import de.sync.app.server.graph.SharedCalendarNode
+import de.sync.app.server.graph.SharedCalendarRepository
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.Neo4jContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
 
 /**
  * PUT /booking/{id} Integration Tests (31 Requirements from BOOKING-REQUIREMENTS.md)
- * 
+ *
  * PURE SPEC-BASED TESTS – Independent of implementation
  * Validates: update, time validation, title validation, authorization, overlap detection, timestamps
  */
-// @SpringBootTest
+@SpringBootTest
 @AutoConfigureMockMvc
+@Testcontainers
 class BookingUpdateIntegrationTest {
 
     @Autowired
@@ -27,10 +43,94 @@ class BookingUpdateIntegrationTest {
     @Autowired
     private lateinit var objectMapper: ObjectMapper
 
-    // =========================================================================
-    // 2.1 ERFOLGREICHER UPDATE (2 tests)
-    // Requirement: BOOKING_UPDATED emitted, Response enthält bookingId
-    // =========================================================================
+    @Autowired
+    private lateinit var sessionRepository: SessionRepository
+
+    @Autowired
+    private lateinit var bookingEventRepository: BookingEventNeo4jRepository
+
+    @Autowired
+    private lateinit var sharedCalendarRepository: SharedCalendarRepository
+
+    @AfterEach
+    fun cleanup() {
+        bookingEventRepository.deleteAll()
+        sharedCalendarRepository.deleteAll()
+        sessionRepository.deleteAll()
+    }
+
+    @BeforeEach
+    fun setup() {
+        val activeCalendar = SharedCalendarNode(
+            calendarId = "550e8400-e29b-41d4-a716-446655440000",
+            name = "Active Calendar",
+            color = 0xFF4CAF50.toInt(),
+            createdAt = System.currentTimeMillis(),
+            createdBy = "test-account",
+            deletedAt = null
+        )
+        sharedCalendarRepository.save(activeCalendar)
+
+        val deletedCalendar = SharedCalendarNode(
+            calendarId = "550e8400-e29b-41d4-a716-446655440001",
+            name = "Deleted Calendar",
+            color = 0xFF4CAF50.toInt(),
+            createdAt = System.currentTimeMillis() - 20000,
+            createdBy = "test-account",
+            deletedAt = System.currentTimeMillis() - 10000
+        )
+        sharedCalendarRepository.save(deletedCalendar)
+
+        sessionRepository.save(SessionEntity(token = "test-token", accountName = "test-account"))
+        sessionRepository.save(SessionEntity(token = "outsider-token", accountName = "outsider-account"))
+
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = "550e8400-e29b-41d4-a716-446655440000",
+                eventType = BookingEventType.BOOKING_CREATED.toString(),
+                accountName = "test-account",
+                sharedCalendarId = "550e8400-e29b-41d4-a716-446655440000",
+                timestamp = System.currentTimeMillis(),
+                title = "Original Booking",
+                startTime = 1000000L,
+                endTime = 2000000L
+            )
+        )
+
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = "550e8400-e29b-41d4-a716-446655440002",
+                eventType = BookingEventType.BOOKING_CREATED.toString(),
+                accountName = "test-account",
+                sharedCalendarId = "550e8400-e29b-41d4-a716-446655440000",
+                timestamp = System.currentTimeMillis() - 1000,
+                title = "Deleted Booking",
+                startTime = 9000000L,
+                endTime = 9100000L
+            )
+        )
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = "550e8400-e29b-41d4-a716-446655440002",
+                eventType = BookingEventType.BOOKING_DELETED.toString(),
+                accountName = "test-account",
+                timestamp = System.currentTimeMillis()
+            )
+        )
+
+        bookingEventRepository.save(
+            BookingEvent(
+                bookingId = "550e8400-e29b-41d4-a716-446655440010",
+                eventType = BookingEventType.BOOKING_CREATED.toString(),
+                accountName = "test-account",
+                sharedCalendarId = "550e8400-e29b-41d4-a716-446655440000",
+                timestamp = System.currentTimeMillis(),
+                title = "Reference Booking",
+                startTime = 3500000L,
+                endTime = 4500000L
+            )
+        )
+    }
 
     @Test
     fun `2-1-1 PUT booking with valid data returns 200 OK`() {
@@ -39,7 +139,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Updated Meeting",
             "startTime" to 2000000L,
             "endTime" to 3000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -57,7 +157,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Updated",
             "startTime" to 2000000L,
             "endTime" to 3000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -71,11 +171,6 @@ class BookingUpdateIntegrationTest {
             .andExpect(jsonPath("$.bookingId").value(bookingId))
     }
 
-    // =========================================================================
-    // 2.2 ZEITBEREICH-VALIDIERUNGEN (3 tests)
-    // Requirement: 400 Bad Request wenn startTime >= endTime
-    // =========================================================================
-
     @Test
     fun `2-2-1 PUT booking with startTime equal to endTime returns 400`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440000"
@@ -83,7 +178,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Invalid",
             "startTime" to 1000000L,
             "endTime" to 1000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -101,7 +196,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Invalid",
             "startTime" to 2000000L,
             "endTime" to 1000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -119,7 +214,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Invalid",
             "startTime" to -1L,
             "endTime" to 1000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -130,11 +225,6 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isBadRequest)
     }
 
-    // =========================================================================
-    // 2.3 TITLE VALIDIERUNGEN (3 tests)
-    // Requirement: 400 Bad Request wenn title null, leer oder whitespace
-    // =========================================================================
-
     @Test
     fun `2-3-1 PUT booking with null title returns 400`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440000"
@@ -142,7 +232,7 @@ class BookingUpdateIntegrationTest {
             "title" to null,
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -160,7 +250,7 @@ class BookingUpdateIntegrationTest {
             "title" to "",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -178,7 +268,7 @@ class BookingUpdateIntegrationTest {
             "title" to "   ",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -188,10 +278,6 @@ class BookingUpdateIntegrationTest {
                 .content(objectMapper.writeValueAsString(request))
         ).andExpect(status().isBadRequest)
     }
-
-    // =========================================================================
-    // 2.4 SHAREDCALENDARID VALIDIERUNGEN (5 tests)
-    // =========================================================================
 
     @Test
     fun `2-4-1 PUT booking with null sharedCalendarId returns 400`() {
@@ -283,11 +369,6 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isNotFound)
     }
 
-    // =========================================================================
-    // 2.5 BOOKING EXISTENZ (2 tests)
-    // Requirement: 404 wenn Booking nicht existiert oder soft-deleted
-    // =========================================================================
-
     @Test
     fun `2-5-1 PUT non-existent booking returns 404`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440099"
@@ -295,7 +376,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -308,12 +389,12 @@ class BookingUpdateIntegrationTest {
 
     @Test
     fun `2-5-2 PUT soft-deleted booking returns 404`() {
-        val bookingId = "550e8400-e29b-41d4-a716-446655440000"
+        val bookingId = "550e8400-e29b-41d4-a716-446655440002"
         val request = mapOf(
             "title" to "Test",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -324,11 +405,6 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isNotFound)
     }
 
-    // =========================================================================
-    // 2.6 AUTHORIZATION (2 tests)
-    // Requirement: 403 wenn nicht Owner/Member
-    // =========================================================================
-
     @Test
     fun `2-6-1 PUT booking by unauthorized user returns 403`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440000"
@@ -336,12 +412,12 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
             put("/booking/$bookingId")
-                .header("X-Sync-Token", "invalid-token")
+                .header("X-Sync-Token", "outsider-token")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request))
         ).andExpect(status().isForbidden)
@@ -354,7 +430,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -365,11 +441,6 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isForbidden)
     }
 
-    // =========================================================================
-    // 2.7 OVERLAP DETECTION – SELF-EXCLUDE (5 tests)
-    // Requirement: Booking kann seinen eigenen Slot nicht überschneiden
-    // =========================================================================
-
     @Test
     fun `2-7-1 PUT booking to same slot (self-exclude) returns 200`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440000"
@@ -377,7 +448,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Updated Title",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -395,7 +466,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 3000000L,
             "endTime" to 4500000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -413,7 +484,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 3500000L,
             "endTime" to 4500000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -431,7 +502,7 @@ class BookingUpdateIntegrationTest {
             "title" to "Test",
             "startTime" to 5000000L,
             "endTime" to 6000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -442,10 +513,6 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isOk)
     }
 
-    // =========================================================================
-    // 2.8 OPTIONAL FIELDS (2 tests)
-    // =========================================================================
-
     @Test
     fun `2-8-1 PUT booking with null optional fields returns 200`() {
         val bookingId = "550e8400-e29b-41d4-a716-446655440000"
@@ -455,7 +522,7 @@ class BookingUpdateIntegrationTest {
             "locationName" to null,
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -475,7 +542,7 @@ class BookingUpdateIntegrationTest {
             "locationName" to "",
             "startTime" to 1000000L,
             "endTime" to 2000000L,
-            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440001"
+            "sharedCalendarId" to "550e8400-e29b-41d4-a716-446655440000"
         )
 
         mockMvc.perform(
@@ -486,11 +553,25 @@ class BookingUpdateIntegrationTest {
         ).andExpect(status().isOk)
     }
 
-    // =========================================================================
-    // 2.9 REMAINING EDGE CASES (6 tests to reach 31 total)
-    // TODO: Placeholder for additional tests
-    // =========================================================================
+    companion object {
+        @Container
+        @JvmStatic
+        val neo4j: Neo4jContainer<*> = Neo4jContainer("neo4j:5")
+            .withoutAuthentication()
+
+        @Container
+        @JvmStatic
+        val redis: GenericContainer<*> = GenericContainer("redis:7-alpine")
+            .withExposedPorts(6379)
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun properties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.neo4j.uri") { neo4j.boltUrl }
+            registry.add("spring.neo4j.authentication.username") { "neo4j" }
+            registry.add("spring.neo4j.authentication.password") { "" }
+            registry.add("spring.data.redis.host") { redis.host }
+            registry.add("spring.data.redis.port") { redis.getMappedPort(6379).toString() }
+        }
+    }
 }
-
-
-

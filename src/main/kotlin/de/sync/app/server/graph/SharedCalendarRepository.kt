@@ -9,6 +9,9 @@ interface SharedCalendarRepository : Neo4jRepository<SharedCalendarNode, Long> {
     @Query("MATCH (sc:SharedCalendar {calendarId: \$calendarId}) WHERE sc.deletedAt IS NULL RETURN sc")
     fun findByCalendarId(calendarId: String): SharedCalendarNode?
 
+    @Query("MATCH (sc:SharedCalendar {calendarId: \$calendarId}) RETURN sc LIMIT 1")
+    fun findAnyByCalendarId(calendarId: String): SharedCalendarNode?
+
     /**
      * Derived query — SDN 6 eager-loads owner + members relationships automatically.
      * Use this wherever owner/members access is needed (invite, join, leave).
