@@ -43,9 +43,12 @@ class SyncControllerIntegrationTest {
     @Autowired private lateinit var sessionRepository: SessionRepository
     @Autowired private lateinit var stringRedisTemplate: StringRedisTemplate
     @Autowired private lateinit var driver: Driver
+    @Autowired private lateinit var cacheManager: org.springframework.cache.CacheManager
 
     @BeforeEach
     fun setup() {
+        // Clean caches
+        cacheManager.cacheNames.forEach { cacheName -> cacheManager.getCache(cacheName)?.clear() }
         driver.session().use { it.run("MATCH (n) DETACH DELETE n") }
         stringRedisTemplate.keys("slots:*").takeIf { it.isNotEmpty() }?.let { stringRedisTemplate.delete(it) }
         sessionRepository.save(SessionEntity(token = TEST_TOKEN, accountName = TEST_ACCOUNT))

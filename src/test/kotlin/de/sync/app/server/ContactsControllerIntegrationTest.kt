@@ -34,11 +34,19 @@ class ContactsControllerIntegrationTest {
     @Autowired private lateinit var sessionRepository: SessionRepository
     @Autowired private lateinit var stringRedisTemplate: StringRedisTemplate
     @Autowired private lateinit var driver: Driver
+    @Autowired private lateinit var cacheManager: org.springframework.cache.CacheManager
 
     @BeforeEach
     fun setup() {
+        // Clean caches
+        cacheManager.cacheNames.forEach { cacheName -> cacheManager.getCache(cacheName)?.clear() }
+        // Clean Neo4j: Delete all nodes
         driver.session().use { it.run("MATCH (n) DETACH DELETE n") }
+        // Clean Redis: Delete all keys
         stringRedisTemplate.keys("*").takeIf { it.isNotEmpty() }?.let { stringRedisTemplate.delete(it) }
+        // Clean SessionRepository: Delete all sessions
+        sessionRepository.deleteAll()
+        // Create fresh session for this test
         sessionRepository.save(SessionEntity(token = TEST_TOKEN, accountName = TEST_ACCOUNT))
     }
 
