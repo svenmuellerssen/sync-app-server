@@ -3,6 +3,12 @@ package de.sync.app.server.graph
 import org.springframework.data.neo4j.repository.Neo4jRepository
 import org.springframework.data.neo4j.repository.query.Query
 
+/**
+ * DEPRECATED: Use ContactEventService and ContactProjectionRepository instead.
+ * This repository is maintained for backward compatibility during migration.
+ * New code should use event-sourced contact projections.
+ */
+@Deprecated("Use ContactEventService for event-sourced contacts and ContactProjectionRepository for queries")
 interface ContactRepository : Neo4jRepository<ContactNode, Long> {
     fun findAllByAccountNameAndDeletedAtIsNull(accountName: String): List<ContactNode>
     fun countByAccountNameAndDeletedAtIsNull(accountName: String): Long

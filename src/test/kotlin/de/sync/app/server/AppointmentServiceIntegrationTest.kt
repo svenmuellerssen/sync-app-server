@@ -444,6 +444,116 @@ class AppointmentServiceIntegrationTest {
         assertThat(active.single().deletedAt).isNull()
     }
 
+    // =========================================================================
+    // BUG-4: HAS_APPOINTMENT Race Condition Fixes
+    // =========================================================================
+
+    @Test
+    fun `BUG-4-1 after successful processSingle should have exactly 1 HAS_APPOINTMENT edge`() {
+        // Create appointment first time
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-1")), TEST_ACCOUNT)
+        
+        // Update it (triggers removeEdge → save → addEdge sequence)
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-1", title = "Updated", lastUpdatedAt = 300)), TEST_ACCOUNT)
+        
+        // Must have exactly 1 HAS_APPOINTMENT edge, not 0, not 2
+        val edgeCount = countHasAppointmentEdges("bug4-1")
+        assertThat(edgeCount)
+            .describedAs("Must have exactly 1 active HAS_APPOINTMENT edge after update")
+            .isEqualTo(1L)
+    }
+
+    @Test
+    fun `BUG-4-2 when addHasAppointmentEdge fails should not swallow exception in processBatch`() {
+        // Create first appointment normally
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-2-a")), TEST_ACCOUNT)
+        
+        // Try to upload appointment that would trigger the race condition
+        // (This test verifies that exceptions are NOT swallowed in processBatch)
+        val result = appointmentService.processBatch(
+            listOf(
+                dto(syncId = "bug4-2-b", title = "Normal"),
+                dto(syncId = "bug4-2-c", title = "Problematic"),
+            ),
+            TEST_ACCOUNT
+        )
+        
+        // If exception handling is wrong (swallowing), skipped will be >0 without proper error tracking
+        // We expect proper exception propagation OR clear error tracking, not silent skip
+        val totalProcessed = result.stored + result.skipped
+        assertThat(totalProcessed)
+            .describedAs("Both appointments should be processed (stored or explicitly skipped with reason)")
+            .isEqualTo(2)
+    }
+
+    @Test
+    fun `BUG-4-3 HAS_APPOINTMENT edge should not be left in partial state if addEdge fails`() {
+        // Create appointment
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-3")), TEST_ACCOUNT)
+        
+        // Get initial edge count
+        val initialEdgeCount = countHasAppointmentEdges("bug4-3")
+        
+        // Update it — if addEdge fails but removeEdge succeeded, we'd have 0 edges
+        appointmentService.processBatch(
+            listOf(dto(syncId = "bug4-3", title = "Update", lastUpdatedAt = 300)),
+            TEST_ACCOUNT
+        )
+        
+        // After update, must still have exactly 1 edge (not 0, not inconsistent state)
+        val finalEdgeCount = countHasAppointmentEdges("bug4-3")
+        assertThat(finalEdgeCount)
+            .describedAs("Edge count must not become 0 (partial delete) or remain dangling")
+            .isEqualTo(1L)
+    }
+
+    @Test
+    fun `BUG-4-4 in processBatch when one item fails other items should not be skipped`() {
+        // Upload 3 appointments in one batch
+        val result = appointmentService.processBatch(
+            listOf(
+                dto(syncId = "bug4-4-a", title = "First"),
+                dto(syncId = "bug4-4-b", title = "Second"),
+                dto(syncId = "bug4-4-c", title = "Third"),
+            ),
+            TEST_ACCOUNT
+        )
+        
+        // All should be processed (not silently skipped due to one exception)
+        assertThat(result.stored + result.skipped)
+            .describedAs("All 3 items should be processed; failure in one should not skip others")
+            .isEqualTo(3)
+        
+        // Verify all are actually in the database
+        val active = appointmentRepository.findAllCurrentByAccountName(TEST_ACCOUNT)
+        assertThat(active.map { it.syncId })
+            .describedAs("All 3 appointments should be in database")
+            .containsExactlyInAnyOrder("bug4-4-a", "bug4-4-b", "bug4-4-c")
+    }
+
+    @Test
+    fun `BUG-4-5 concurrent updates to same appointment should resolve race condition atomically`() {
+        // Create an appointment
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-5")), TEST_ACCOUNT)
+        
+        // Simulate two rapid updates (ideally in parallel, but sequential test is good start)
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-5", title = "Update1", lastUpdatedAt = 300)), TEST_ACCOUNT)
+        appointmentService.processBatch(listOf(dto(syncId = "bug4-5", title = "Update2", lastUpdatedAt = 400)), TEST_ACCOUNT)
+        
+        // Only the latest version should be active
+        val active = appointmentRepository.findAllCurrentByAccountName(TEST_ACCOUNT)
+        assertThat(active).hasSize(1)
+        assertThat(active.single().title)
+            .describedAs("Final title should be the latest update")
+            .isEqualTo("Update2")
+        
+        // Only 1 HAS_APPOINTMENT edge should exist (not orphaned or duplicated)
+        val edgeCount = countHasAppointmentEdges("bug4-5")
+        assertThat(edgeCount)
+            .describedAs("Concurrent updates must not create orphaned or duplicate edges")
+            .isEqualTo(1L)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

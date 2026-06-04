@@ -254,7 +254,7 @@ internal fun AppointmentNode.toDto() = AppointmentDtoResponse(
             email = it.email,
             type = it.type,
             status = it.status,
-            contactLookupKey = it.contact?.lookupKey,
+            contactLookupKey = null,
         )
     },
     reminders = reminders.map { ReminderDto(minutes = it.minutes, method = it.method) },

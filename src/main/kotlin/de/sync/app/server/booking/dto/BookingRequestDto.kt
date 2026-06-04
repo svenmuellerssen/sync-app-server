@@ -6,5 +6,6 @@ data class BookingRequestDto(
     val endTime: Long?,
     val sharedCalendarId: String?,
     val description: String? = null,
-    val locationName: String? = null
+    val locationName: String? = null,
+    val slotId: String? = null
 )

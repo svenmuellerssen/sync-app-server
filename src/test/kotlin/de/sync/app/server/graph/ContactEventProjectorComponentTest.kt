@@ -210,4 +210,237 @@ class ContactEventProjectorComponentTest {
         assertThat(projection.phoneNumbers).hasSize(1)
         assertThat(projection.phoneNumbers[0].number).isEqualTo("+49 222 222222")
     }
+
+    // =========================================================================
+    // CEP-6: ADDRESS_REMOVED with composite key (multiple addresses in same city)
+    // =========================================================================
+
+    @Test
+    @DisplayName("CEP-6: sollte nur die gelöschte Adresse entfernen wenn mehrere Adressen in gleicher Stadt existieren")
+    fun shouldRemoveOnlyOneAddressWhenMultipleInSameCity() {
+        val stream = ContactEventStreamNode(
+            accountName = "test",
+            syncId = "sync-6",
+            lookupKey = "lookup-6",
+            createdAt = 1000L,
+            lastEventAt = 4000L,
+            eventCount = 3,
+            lastClientUpdatedAt = 300L
+        )
+
+        // Add two addresses in Berlin with different streets
+        val address1Payload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-6",
+            "accountName" to "test",
+            "timestamp" to 1000L,
+            "versionId" to "v1",
+            "street" to "Hauptstraße 1",
+            "city" to "Berlin",
+            "region" to "Berlin",
+            "postCode" to "10115",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        val address2Payload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-6",
+            "accountName" to "test",
+            "timestamp" to 2000L,
+            "versionId" to "v2",
+            "street" to "Nebenstraße 2",
+            "city" to "Berlin",
+            "region" to "Berlin",
+            "postCode" to "10116",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        // Remove only first address with full composite key
+        val addressRemovedPayload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-6",
+            "accountName" to "test",
+            "timestamp" to 3000L,
+            "versionId" to "v3",
+            "street" to "Hauptstraße 1",
+            "city" to "Berlin",
+            "region" to "Berlin",
+            "postCode" to "10115",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        val events = listOf(
+            ContactEventNode(eventType = "ADDRESS_ADDED", payload = address1Payload, timestamp = 1000L, eventVersionId = "v1", source = "APP"),
+            ContactEventNode(eventType = "ADDRESS_ADDED", payload = address2Payload, timestamp = 2000L, eventVersionId = "v2", source = "APP"),
+            ContactEventNode(eventType = "ADDRESS_REMOVED", payload = addressRemovedPayload, timestamp = 3000L, eventVersionId = "v3", source = "APP")
+        )
+
+        val projection = projector.projectFromEvents(stream, events)
+
+        // Should have exactly 1 address left (the second one)
+        assertThat(projection.postalAddresses).hasSize(1)
+        assertThat(projection.postalAddresses[0].street).isEqualTo("Nebenstraße 2")
+    }
+
+    // =========================================================================
+    // CEP-7: ADDRESS_UPDATED with composite key matching
+    // =========================================================================
+
+    @Test
+    @DisplayName("CEP-7: sollte ADDRESS_UPDATED mit vollständigem composite key matchen nicht nur oldCity")
+    fun shouldUpdateAddressWithCompositeKeyNotJustCity() {
+        val stream = ContactEventStreamNode(
+            accountName = "test",
+            syncId = "sync-7",
+            lookupKey = "lookup-7",
+            createdAt = 1000L,
+            lastEventAt = 3000L,
+            eventCount = 2,
+            lastClientUpdatedAt = 300L
+        )
+
+        // Add address in Berlin
+        val addressPayload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-7",
+            "accountName" to "test",
+            "timestamp" to 1000L,
+            "versionId" to "v1",
+            "street" to "Alte Straße 1",
+            "city" to "Berlin",
+            "region" to "Berlin",
+            "postCode" to "10115",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        // Update the street (city stays the same)
+        val addressUpdatedPayload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-7",
+            "accountName" to "test",
+            "timestamp" to 2000L,
+            "versionId" to "v2",
+            "oldStreet" to "Alte Straße 1",
+            "oldCity" to "Berlin",
+            "oldRegion" to "Berlin",
+            "oldPostCode" to "10115",
+            "oldCountry" to "DE",
+            "oldType" to 1,
+            "oldLabel" to null,
+            "street" to "Neue Straße 5",
+            "city" to "Berlin",
+            "region" to "Berlin",
+            "postCode" to "10115",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        val events = listOf(
+            ContactEventNode(eventType = "ADDRESS_ADDED", payload = addressPayload, timestamp = 1000L, eventVersionId = "v1", source = "APP"),
+            ContactEventNode(eventType = "ADDRESS_UPDATED", payload = addressUpdatedPayload, timestamp = 2000L, eventVersionId = "v2", source = "APP")
+        )
+
+        val projection = projector.projectFromEvents(stream, events)
+
+        // Should have exactly 1 address with updated street
+        assertThat(projection.postalAddresses).hasSize(1)
+        assertThat(projection.postalAddresses[0].street).isEqualTo("Neue Straße 5")
+    }
+
+    // =========================================================================
+    // CEP-8: ADDRESS_UPDATED finds correct address when multiple in same city
+    // =========================================================================
+
+    @Test
+    @DisplayName("CEP-8: sollte die richtige Adresse aktualisieren wenn mehrere Adressen in gleicher Stadt mit unterschiedlichen Straßen existieren")
+    fun shouldUpdateCorrectAddressAmongMultipleInSameCity() {
+        val stream = ContactEventStreamNode(
+            accountName = "test",
+            syncId = "sync-8",
+            lookupKey = "lookup-8",
+            createdAt = 1000L,
+            lastEventAt = 5000L,
+            eventCount = 3,
+            lastClientUpdatedAt = 400L
+        )
+
+        // Add first address in Munich
+        val address1Payload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-8",
+            "accountName" to "test",
+            "timestamp" to 1000L,
+            "versionId" to "v1",
+            "street" to "Marienplatz 1",
+            "city" to "München",
+            "region" to "Bayern",
+            "postCode" to "80331",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        // Add second address in Munich (different street, different postcode)
+        val address2Payload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-8",
+            "accountName" to "test",
+            "timestamp" to 2000L,
+            "versionId" to "v2",
+            "street" to "Nymphenburg 50",
+            "city" to "München",
+            "region" to "Bayern",
+            "postCode" to "80638",
+            "country" to "DE",
+            "type" to 1,
+            "label" to null
+        ))
+
+        // Update ONLY the second address's postcode (full composite key match)
+        val addressUpdatedPayload = objectMapper.writeValueAsString(mapOf(
+            "syncId" to "sync-8",
+            "accountName" to "test",
+            "timestamp" to 3000L,
+            "versionId" to "v3",
+            "oldStreet" to "Nymphenburg 50",
+            "oldCity" to "München",
+            "oldRegion" to "Bayern",
+            "oldPostCode" to "80638",
+            "oldCountry" to "DE",
+            "oldType" to 1,
+            "oldLabel" to null,
+            "street" to "Nymphenburg 50",
+            "city" to "München",
+            "region" to "Bayern",
+            "postCode" to "80637",  // Changed postcode
+            "country" to "DE",
+            "type" to 2,  // Changed type
+            "label" to null
+        ))
+
+        val events = listOf(
+            ContactEventNode(eventType = "ADDRESS_ADDED", payload = address1Payload, timestamp = 1000L, eventVersionId = "v1", source = "APP"),
+            ContactEventNode(eventType = "ADDRESS_ADDED", payload = address2Payload, timestamp = 2000L, eventVersionId = "v2", source = "APP"),
+            ContactEventNode(eventType = "ADDRESS_UPDATED", payload = addressUpdatedPayload, timestamp = 3000L, eventVersionId = "v3", source = "APP")
+        )
+
+        val projection = projector.projectFromEvents(stream, events)
+
+        // Should have exactly 2 addresses
+        assertThat(projection.postalAddresses).hasSize(2)
+        
+        // First address should be unchanged
+        val marienplatzAddr = projection.postalAddresses.find { it.street == "Marienplatz 1" }
+        assertThat(marienplatzAddr).isNotNull
+        assertThat(marienplatzAddr!!.postCode).isEqualTo("80331")
+        assertThat(marienplatzAddr.type).isEqualTo(1)
+        
+        // Second address should be updated
+        val nymphenburgAddr = projection.postalAddresses.find { it.street == "Nymphenburg 50" }
+        assertThat(nymphenburgAddr).isNotNull
+        assertThat(nymphenburgAddr!!.postCode).isEqualTo("80637")
+        assertThat(nymphenburgAddr.type).isEqualTo(2)
+    }
 }

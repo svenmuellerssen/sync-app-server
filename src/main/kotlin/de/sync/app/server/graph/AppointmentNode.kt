@@ -86,8 +86,6 @@ class AttendeeNode(
     val email: String? = null,
     val type: Int? = null,
     val status: Int? = null,
-    @Relationship(type = "IS_CONTACT", direction = OUTGOING)
-    val contact: ContactNode? = null,
 ) {
     override fun equals(other: Any?) = other is AttendeeNode && id == other.id
     override fun hashCode() = id?.hashCode() ?: 0

@@ -3,6 +3,7 @@ package de.sync.app.server
 import com.fasterxml.jackson.databind.ObjectMapper
 import de.sync.app.server.cache.SessionEntity
 import de.sync.app.server.cache.SessionRepository
+import org.hamcrest.Matchers.containsInAnyOrder
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.neo4j.driver.Driver
@@ -576,7 +577,10 @@ class ContactsControllerIntegrationTest {
         lastUpdatedAt: Long = 1_000L,
         displayName: String = "Alice Smith",
         phoneNumbers: List<PhoneDtoRequest> = emptyList(),
-        emailAddresses: List<EmailDtoRequest> = emptyList()
+        emailAddresses: List<EmailDtoRequest> = emptyList(),
+        postalAddresses: List<AddressDtoRequest> = emptyList(),
+        instantMessengers: List<ImDtoRequest> = emptyList(),
+        organization: OrgDtoRequest? = null
     ) = ContactDtoRequest(
         syncId = syncId,
         lookupKey = lookupKey,
@@ -586,15 +590,573 @@ class ContactsControllerIntegrationTest {
         lastUpdatedAt = lastUpdatedAt,
         phoneNumbers = phoneNumbers,
         emailAddresses = emailAddresses,
-        postalAddresses = emptyList(),
-        instantMessengers = emptyList(),
-        organization = null,
+        postalAddresses = postalAddresses,
+        instantMessengers = instantMessengers,
+        organization = organization,
     )
 
     private fun contactBatch(vararg contacts: ContactDtoRequest) = ContactBatchRequest(
         accountName = TEST_ACCOUNT,
         contacts = contacts.toList(),
     )
+
+    // ========== PHASE 3: Address/IM/Organization Tests ==========
+
+    @Test
+    fun `shouldCreateContactWithPostalAddressAndEmitAddressAddedEvent`() {
+        val address = AddressDtoRequest(street = "123 Main St", city = "Berlin", region = "Berlin", postCode = "10115", country = "DE", type = 1, label = "home")
+        
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-create", lookupKey = "addr-create-lookup", lastUpdatedAt = 100L,
+                        postalAddresses = listOf(address))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[0].street").value("123 Main St"))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[0].city").value("Berlin"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ADDRESS_ADDED")))
+    }
+
+    @Test
+    fun `shouldStoreMultiplePostalAddressesAndProjectThem`() {
+        val addr1 = AddressDtoRequest(street = "Home St", city = "Berlin", region = "Berlin", postCode = "10115", country = "DE", type = 1, label = "home")
+        val addr2 = AddressDtoRequest(street = "Work Ave", city = "München", region = "Bayern", postCode = "80333", country = "DE", type = 2, label = "work")
+        
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-multi", lookupKey = "addr-multi-lookup", lastUpdatedAt = 100L,
+                        postalAddresses = listOf(addr1, addr2))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(2))
+    }
+
+    @Test
+    fun `shouldAddNewPostalAddressOnUpdateAndEmitAddressAddedEvent`() {
+        // First: Create contact without address
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-add-test", lookupKey = "addr-add-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Add address
+        val newAddr = AddressDtoRequest(street = "New St", city = "Hamburg", region = "Hamburg", postCode = "20095", country = "DE", type = 1, label = "home")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-add-test", lookupKey = "addr-add-lookup", lastUpdatedAt = 200L,
+                        postalAddresses = listOf(newAddr))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection includes address and event shows ADDRESS_ADDED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[0].street").value("New St"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ADDRESS_ADDED")))
+    }
+
+    @Test
+    fun `shouldRemovePostalAddressOnUpdateAndEmitAddressRemovedEvent`() {
+        // First: Create contact with address
+        val addr = AddressDtoRequest(street = "Old St", city = "Köln", region = "NRW", postCode = "50667", country = "DE", type = 1, label = "home")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-remove-test", lookupKey = "addr-remove-lookup", lastUpdatedAt = 100L,
+                        postalAddresses = listOf(addr))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Remove address
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "addr-remove-test", lookupKey = "addr-remove-lookup", lastUpdatedAt = 200L)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection excludes address and event shows ADDRESS_REMOVED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(0))
+    }
+
+    @Test
+    fun `shouldCreateContactWithInstantMessengerAndEmitImAddedEvent`() {
+        val im = ImDtoRequest(handle = "alice.smith", protocol = 1, customProtocol = null)
+        
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-create", lookupKey = "im-create-lookup", lastUpdatedAt = 100L,
+                        instantMessengers = listOf(im))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].instantMessengers.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].instantMessengers[0].handle").value("alice.smith"))
+            .andExpect(jsonPath("$.contacts[0].instantMessengers[0].protocol").value(1))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "IM_ADDED")))
+    }
+
+    @Test
+    fun `shouldStoreMultipleInstantMessengersAndProjectThem`() {
+        val im1 = ImDtoRequest(handle = "alice.xmpp", protocol = 1, customProtocol = null)
+        val im2 = ImDtoRequest(handle = "alice.slack", protocol = 2, customProtocol = null)
+        
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-multi", lookupKey = "im-multi-lookup", lastUpdatedAt = 100L,
+                        instantMessengers = listOf(im1, im2))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].instantMessengers.length()").value(2))
+    }
+
+    @Test
+    fun `shouldAddNewInstantMessengerOnUpdateAndEmitImAddedEvent`() {
+        // First: Create contact without IM
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-add-test", lookupKey = "im-add-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Add IM
+        val newIm = ImDtoRequest(handle = "bob.telegram", protocol = 3, customProtocol = null)
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-add-test", lookupKey = "im-add-lookup", lastUpdatedAt = 200L,
+                        instantMessengers = listOf(newIm))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection includes IM and event shows IM_ADDED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].instantMessengers.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].instantMessengers[0].handle").value("bob.telegram"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "IM_ADDED")))
+    }
+
+    @Test
+    fun `shouldRemoveInstantMessengerOnUpdateAndEmitImRemovedEvent`() {
+        // First: Create contact with IM
+        val im = ImDtoRequest(handle = "charlie.irc", protocol = 4, customProtocol = null)
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-remove-test", lookupKey = "im-remove-lookup", lastUpdatedAt = 100L,
+                        instantMessengers = listOf(im))
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Remove IM
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "im-remove-test", lookupKey = "im-remove-lookup", lastUpdatedAt = 200L)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection excludes IM and event shows IM_REMOVED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].instantMessengers.length()").value(0))
+    }
+
+    @Test
+    fun `shouldCreateContactWithOrganizationAndEmitOrganizationAddedEvent`() {
+        val org = OrgDtoRequest(company = "TechCorp", title = "Engineer", department = "Backend")
+        
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-create", lookupKey = "org-create-lookup", lastUpdatedAt = 100L,
+                        organization = org)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].organization.company").value("TechCorp"))
+            .andExpect(jsonPath("$.contacts[0].organization.title").value("Engineer"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ORGANIZATION_ADDED")))
+    }
+
+    @Test
+    fun `shouldAddOrganizationOnUpdateWhenNonExistedAndEmitOrganizationAddedEvent`() {
+        // First: Create contact without organization
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-add-test", lookupKey = "org-add-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Add organization
+        val newOrg = OrgDtoRequest(company = "DevShop", title = "Lead", department = "Frontend")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-add-test", lookupKey = "org-add-lookup", lastUpdatedAt = 200L,
+                        organization = newOrg)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection includes organization and event shows ORGANIZATION_ADDED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].organization.company").value("DevShop"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ORGANIZATION_ADDED")))
+    }
+
+    @Test
+    fun `shouldUpdateOrganizationOnUpdateAndEmitOrganizationUpdatedEvent`() {
+        // First: Create contact with organization
+        val org = OrgDtoRequest(company = "OldCorp", title = "Dev", department = "R&D")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-update-test", lookupKey = "org-update-lookup", lastUpdatedAt = 100L,
+                        organization = org)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Update organization
+        val updatedOrg = OrgDtoRequest(company = "NewCorp", title = "Senior Dev", department = "Backend")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-update-test", lookupKey = "org-update-lookup", lastUpdatedAt = 200L,
+                        organization = updatedOrg)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection reflects new organization and event shows ORGANIZATION_UPDATED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].organization.company").value("NewCorp"))
+            .andExpect(jsonPath("$.contacts[0].organization.title").value("Senior Dev"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ORGANIZATION_ADDED", "ORGANIZATION_UPDATED")))
+    }
+
+    @Test
+    fun `shouldRemoveOrganizationOnUpdateAndEmitOrganizationRemovedEvent`() {
+        // First: Create contact with organization
+        val org = OrgDtoRequest(company = "SomeCorp", title = "Manager", department = "Sales")
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-remove-test", lookupKey = "org-remove-lookup", lastUpdatedAt = 100L,
+                        organization = org)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Second: Remove organization
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "org-remove-test", lookupKey = "org-remove-lookup", lastUpdatedAt = 200L,
+                        organization = null)
+                )))
+        )
+            .andExpect(status().isOk)
+        
+        // Verify: Projection excludes organization and event shows ORGANIZATION_REMOVED
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].organization").doesNotExist())
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(containsInAnyOrder("CONTACT_CREATED", "ORGANIZATION_ADDED", "ORGANIZATION_REMOVED")))
+    }
+
+    // ============= PHASE 4 — EDGE CASES (5 Tests) =============
+
+    @Test
+    fun `P4-1 sollte mehrere Adressen mit gleicher Straße aber unterschiedlichen Städten unterscheiden`() {
+        val addresses = listOf(
+            AddressDtoRequest(street = "Main Street 1", city = "Berlin", region = "Berlin", postCode = "10115", country = "DE", type = 1, label = null),
+            AddressDtoRequest(street = "Main Street 1", city = "Munich", region = "Bavaria", postCode = "80331", country = "DE", type = 1, label = null)
+        )
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "multi-address-test", lookupKey = "multi-addr-lookup", 
+                        postalAddresses = addresses)
+                )))
+        )
+            .andExpect(status().isOk)
+
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(2))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[*].city").value(containsInAnyOrder("Berlin", "Munich")))
+    }
+
+    @Test
+    fun `P4-2 sollte nur geänderte Felder als Events emittieren`() {
+        // First: Create contact with default displayName
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "no-change-test", lookupKey = "no-change-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+
+        // Second: Re-upload same contact without changes (no change)
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "no-change-test", lookupKey = "no-change-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+
+        // Verify: Only CONTACT_CREATED event, no duplicate events
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].events.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].events[0].eventType").value("CONTACT_CREATED"))
+    }
+
+    @Test
+    fun `P4-3 sollte mehrere Felder gleichzeitig aktualisieren`() {
+        // First: Create contact with default displayName and no emails
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "multi-field-test", lookupKey = "multi-field-lookup", lastUpdatedAt = 100L)
+                )))
+        )
+            .andExpect(status().isOk)
+
+        // Second: Update displayName and add email simultaneously
+        val emails = listOf(EmailDtoRequest(address = "bob@example.com", type = 1))
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "multi-field-test", lookupKey = "multi-field-lookup", 
+                        displayName = "Robert New",
+                        emailAddresses = emails, lastUpdatedAt = 200L)
+                )))
+        )
+            .andExpect(status().isOk)
+
+        // Verify: All changes stored and events emitted
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].displayName").value("Robert New"))
+            .andExpect(jsonPath("$.contacts[0].emailAddresses.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].emailAddresses[0].address").value("bob@example.com"))
+            .andExpect(jsonPath("$.contacts[0].events[*].eventType").value(
+                containsInAnyOrder("CONTACT_CREATED", "UPDATE_CONTACT_NAME", "ADD_CONTACT_EMAIL")
+            ))
+    }
+
+    @Test
+    fun `P4-4 sollte unvollständige Adressen speichern (nur teilweise gefüllte Felder)`() {
+        val incompleteAddress = AddressDtoRequest(
+            street = "Main Street 1",
+            city = null,  // Missing city
+            region = null,  // Missing region
+            postCode = null,  // Missing postCode
+            country = null,  // Missing country
+            type = 1,
+            label = null
+        )
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "incomplete-addr-test", lookupKey = "incomplete-addr-lookup", 
+                        postalAddresses = listOf(incompleteAddress))
+                )))
+        )
+            .andExpect(status().isOk)
+
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts[0].postalAddresses.length()").value(1))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[0].street").value("Main Street 1"))
+            .andExpect(jsonPath("$.contacts[0].postalAddresses[0].city").doesNotExist())
+    }
+
+    @Test
+    fun `P4-5 sollte einen gelöschten Kontakt nicht mit gleichem syncId wiederherstellen`() {
+        // First: Create and delete contact
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "deleted-restore-test", lookupKey = "deleted-restore-lookup")
+                )))
+        )
+            .andExpect(status().isOk)
+
+        mockMvc.perform(
+            delete("/contacts/deleted-restore-lookup")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isNoContent)
+
+        // Second: Try to re-upload deleted contact with same syncId
+        mockMvc.perform(
+            post("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(contactBatch(
+                    contact(syncId = "deleted-restore-test", lookupKey = "deleted-restore-lookup", 
+                        displayName = "Restored")
+                )))
+        )
+            .andExpect(status().isOk)
+
+        // Verify: Contact should remain deleted, not restored
+        mockMvc.perform(
+            get("/contacts")
+                .header("X-Sync-Token", TEST_TOKEN)
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.contacts.length()").value(0))
+    }
 
     companion object {
         const val TEST_ACCOUNT = "testuser"

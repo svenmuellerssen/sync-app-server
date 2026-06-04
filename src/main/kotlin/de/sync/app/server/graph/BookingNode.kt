@@ -25,9 +25,6 @@ class BookingNode(
     /** Null = active. Non-null = soft-deleted (Unix ms). */
     val cancelledAt: Long? = null,
 
-    @Relationship(type = "HAS_INVITEE", direction = OUTGOING)
-    val invitees: MutableSet<ContactNode> = linkedSetOf(),
-
     @Relationship(type = "HAS_MESSAGE", direction = OUTGOING)
     val messages: MutableList<BookingMessageNode> = mutableListOf(),
 

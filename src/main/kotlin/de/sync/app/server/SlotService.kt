@@ -6,6 +6,7 @@ import de.sync.app.server.graph.BookingNode
 import de.sync.app.server.graph.BookingRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.context.annotation.Lazy
 import org.springframework.data.redis.core.RedisTemplate
 import org.springframework.data.redis.core.ScanOptions
 import org.springframework.stereotype.Service
@@ -21,8 +22,8 @@ import kotlin.math.min
 
 @Service
 class SlotService(
-    private val appointmentRepository: AppointmentRepository,
-    private val bookingRepository: BookingRepository,
+    @Lazy private val appointmentRepository: AppointmentRepository,
+    @Lazy private val bookingRepository: BookingRepository,
     @Qualifier("jsonRedisTemplate")
     private val jsonRedisTemplate: RedisTemplate<String, Any>,
 ) {

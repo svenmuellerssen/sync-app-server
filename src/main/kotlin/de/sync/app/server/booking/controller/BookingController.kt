@@ -7,10 +7,13 @@ import de.sync.app.server.booking.domain.BookingEventType
 import de.sync.app.server.booking.dto.BookingRequestDto
 import de.sync.app.server.booking.dto.BookingResponseDto
 import de.sync.app.server.booking.service.BookingEventService
+import de.sync.app.server.booking.service.SlotCalculationService
+import de.sync.app.server.booking.service.SlotReservationService
 import de.sync.app.server.cache.SessionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Lazy
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -33,16 +36,19 @@ data class MessageResponseDto(val messageId: String)
 data class MessageDto(val messageId: String, val content: String, val senderName: String, val createdAt: Long, val editedAt: Long?)
 data class InviteeDto(val inviteeId: String, val contactId: String?, val displayName: String)
 data class AddInviteesResponseDto(val saved: List<String>, val filtered: List<String>)
-data class SlotDto(val startTime: Long, val endTime: Long)
+data class SlotDto(val slotId: String, val startTime: Long, val endTime: Long)
 
 @RestController
 @RequestMapping("/booking")
+@Lazy
 class BookingController(
     private val bookingEventService: BookingEventService,
     private val sharedCalendarRepository: SharedCalendarRepository,
     private val sessionRepository: SessionRepository,
     private val bookingEventRepository: BookingEventRepository,
-    private val bookingEventProjector: BookingEventProjector
+    private val bookingEventProjector: BookingEventProjector,
+    private val slotCalculationService: SlotCalculationService,
+    private val slotReservationService: SlotReservationService
 ) {
     private val logger = LoggerFactory.getLogger(BookingController::class.java)
 
@@ -81,6 +87,16 @@ class BookingController(
             logger.warn("Invalid time range: ${request.startTime} >= ${request.endTime}")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
         }
+        
+        // Validate slotId if provided (Phase 4 slot reservation)
+        if (!request.slotId.isNullOrEmpty()) {
+            val isReserved = slotReservationService.isSlotReserved(request.slotId)
+            if (!isReserved) {
+                logger.warn("Slot ${request.slotId} is not reserved or has expired")
+                return ResponseEntity(HttpStatus.BAD_REQUEST)
+            }
+        }
+        
         if (request.sharedCalendarId.isNullOrEmpty()) {
             logger.warn("Missing sharedCalendarId")
             return ResponseEntity(HttpStatus.BAD_REQUEST)
@@ -131,6 +147,12 @@ class BookingController(
 
         httpRequest.setAttribute("accountName", accountName)
         logger.info("Successfully created booking with bookingId=${event.bookingId}")
+        
+        // Remove slot reservation if provided
+        if (!request.slotId.isNullOrEmpty()) {
+            slotReservationService.removeReservation(request.slotId)
+            logger.info("Removed slot reservation for slotId=${request.slotId}")
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(BookingResponseDto(event.bookingId))
     }
 
@@ -507,38 +529,63 @@ class BookingController(
     @GetMapping("/slots/available")
     fun getAvailableSlots(
         @RequestHeader("X-Sync-Token") token: String,
-        @RequestParam(required = false) startTime: Long?,
-        @RequestParam(required = false) endTime: Long?,
-        @RequestParam(required = false) duration: Long?
+        @RequestParam startTime: String?,
+        @RequestParam endTime: String?,
+        @RequestParam duration: String?
     ): ResponseEntity<List<SlotDto>> {
         val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
-        if (startTime == null || endTime == null || duration == null) return ResponseEntity.status(400).build()
-        val st: Long = startTime
-        val et: Long = endTime
-        val dur: Long = duration
-        if (st >= et) return ResponseEntity.status(400).build()
-        if (dur <= 0) return ResponseEntity.status(400).build()
-        val bookingIds = bookingEventRepository.findByAccountName(accountName).map { it.bookingId }.distinct()
-        val activeBookings = bookingIds.mapNotNull { bookingId ->
-            val fullEvents = bookingEventRepository.findByBookingId(bookingId)
+        
+        // Parse and validate parameters
+        val startTimeMs: Long
+        val endTimeMs: Long
+        val durationMs: Long
+        
+        try {
+            startTimeMs = startTime?.toLong() ?: return ResponseEntity.status(400).build()
+            endTimeMs = endTime?.toLong() ?: return ResponseEntity.status(400).build()
+            durationMs = duration?.toLong() ?: return ResponseEntity.status(400).build()
+        } catch (e: NumberFormatException) {
+            logger.warn("Invalid parameter format: startTime=$startTime, endTime=$endTime, duration=$duration")
+            return ResponseEntity.status(400).build()
+        }
+        
+        // Validate parameter values
+        if (startTimeMs >= endTimeMs) {
+            logger.warn("Invalid time range: startTime=$startTimeMs >= endTime=$endTimeMs")
+            return ResponseEntity.status(400).build()
+        }
+        
+        if (durationMs <= 0) {
+            logger.warn("Invalid duration: $durationMs")
+            return ResponseEntity.status(400).build()
+        }
+        
+        logger.info("getAvailableSlots: account=$accountName, timeWindow=$startTimeMs-$endTimeMs, duration=$durationMs")
+        
+        // For now, collect slots from all accessible shared calendars
+        // In future, could add optional sharedCalendarId parameter to filter
+        val allSlots = mutableListOf<SlotDto>()
+        
+        // Get all shared calendars accessible by this account
+        val accessibleCalendars = sharedCalendarRepository.findAllAccessibleByAccountName(accountName)
+        logger.debug("Found ${accessibleCalendars.size} accessible calendars for $accountName")
+        
+        for (calendar in accessibleCalendars) {
             try {
-                val booking = bookingEventProjector.projectFromEvents(fullEvents)
-                if (booking.isDeleted) null else booking
-            } catch (e: Exception) { null }
-        }.filter { b -> b.startTime != null && b.endTime != null && b.startTime < et && b.endTime > st }
-        val slots = mutableListOf<SlotDto>()
-        var cursor: Long = st
-        for (booking in activeBookings.sortedBy { it.startTime }) {
-            val bStart = booking.startTime!!
-            val bEnd = booking.endTime!!
-            if (bStart - cursor >= dur) {
-                slots.add(SlotDto(cursor, bStart))
+                val slots = slotCalculationService.getAvailableSlots(
+                    calendar.calendarId,
+                    accountName,
+                    startTimeMs,
+                    endTimeMs,
+                    durationMs
+                )
+                allSlots.addAll(slots)
+            } catch (e: Exception) {
+                logger.warn("Failed to calculate slots for calendar ${calendar.calendarId}", e)
             }
-            if (bEnd > cursor) cursor = bEnd
         }
-        if (et - cursor >= dur) {
-            slots.add(SlotDto(cursor, et))
-        }
-        return ResponseEntity.ok(slots)
+        
+        logger.info("Returning ${allSlots.size} total slots")
+        return ResponseEntity.ok(allSlots)
     }
 }

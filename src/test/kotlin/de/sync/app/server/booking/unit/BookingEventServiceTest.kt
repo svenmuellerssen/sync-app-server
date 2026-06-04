@@ -9,6 +9,7 @@ import de.sync.app.server.booking.service.BookingEventService
 import de.sync.app.server.booking.domain.BookingValidator
 import de.sync.app.server.booking.domain.BookingEventRepository
 import de.sync.app.server.booking.domain.BookingEvent
+import java.util.Optional
 
 @ExtendWith(MockitoExtension::class)
 class BookingEventServiceTest {
@@ -32,8 +33,8 @@ class BookingEventServiceTest {
             return event
         }
         
-        override fun findById(eventId: String): BookingEvent? {
-            return savedEvents.find { it.eventId == eventId }
+        override fun findById(eventId: String): Optional<BookingEvent> {
+            return Optional.ofNullable(savedEvents.find { it.eventId == eventId })
         }
         
         override fun findByBookingId(bookingId: String): List<BookingEvent> {
@@ -49,6 +50,10 @@ class BookingEventServiceTest {
                 it.payload["accountName"] == accountName && 
                 it.metadata["sharedCalendarId"] == sharedCalendarId
             }
+        }
+
+        override fun findBySharedCalendarId(sharedCalendarId: String): List<BookingEvent> {
+            return savedEvents.filter { it.sharedCalendarId == sharedCalendarId }
         }
 
         override fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent> {

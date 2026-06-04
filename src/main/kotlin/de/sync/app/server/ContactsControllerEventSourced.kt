@@ -3,7 +3,6 @@ package de.sync.app.server
 import de.sync.app.server.graph.ContactEventService
 import de.sync.app.server.graph.ContactEventStreamRepository
 import de.sync.app.server.graph.ContactProjection
-import de.sync.app.server.graph.ContactProjectionRepository
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.ResponseEntity
 import org.springframework.transaction.annotation.Transactional
@@ -22,7 +21,6 @@ import java.util.UUID
 class ContactsController(
     private val eventService: ContactEventService,
     private val streamRepository: ContactEventStreamRepository,
-    private val projectionRepository: ContactProjectionRepository,
     private val slotService: SlotService,
 ) {
 

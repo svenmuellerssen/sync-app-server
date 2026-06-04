@@ -49,7 +49,6 @@ data class ContactWithEventsDto(
     // Projected contact fields
     val syncId: String,
     val lookupKey: String,
-    val lastUpdatedAt: Long,
     val lastEventAt: Long,
     val displayName: String?,
     val givenName: String?,

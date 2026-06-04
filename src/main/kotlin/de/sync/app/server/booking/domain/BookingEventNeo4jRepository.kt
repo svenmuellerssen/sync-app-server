@@ -23,6 +23,9 @@ interface BookingEventNeo4jRepository : Neo4jRepository<BookingEvent, String> {
     @Query("MATCH (event:BookingEvent) WHERE event.accountName = \$accountName AND event.sharedCalendarId = \$sharedCalendarId RETURN event ORDER BY event.timestamp ASC")
     fun findByAccountNameAndSharedCalendarId(accountName: String, sharedCalendarId: String): List<BookingEvent>
 
+    @Query("MATCH (event:BookingEvent) WHERE event.sharedCalendarId = \$sharedCalendarId RETURN event ORDER BY event.timestamp ASC")
+    fun findBySharedCalendarId(sharedCalendarId: String): List<BookingEvent>
+
     @Query("""
         MATCH (event:BookingEvent)
         WHERE event.sharedCalendarId = ${'$'}sharedCalendarId
@@ -30,7 +33,7 @@ interface BookingEventNeo4jRepository : Neo4jRepository<BookingEvent, String> {
         AND NOT EXISTS {
             MATCH (deleted:BookingEvent {bookingId: event.bookingId, eventType: 'BOOKING_DELETED'})
         }
-        AND NOT (event.endTime < ${'$'}startTime OR event.startTime > ${'$'}endTime)
+        AND event.endTime > ${'$'}startTime AND event.startTime < ${'$'}endTime
         RETURN event
     """)
     fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent>

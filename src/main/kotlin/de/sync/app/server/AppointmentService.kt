@@ -2,17 +2,19 @@ package de.sync.app.server
 
 import de.sync.app.server.graph.*
 import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
 @Service
+@Lazy
 class AppointmentService(
-    private val appointmentRepository: AppointmentRepository,
-    private val calendarRepository: CalendarRepository,
-    private val sharedCalendarRepository: SharedCalendarRepository,
-    private val googleCalendarRepository: GoogleCalendarRepository,
-    private val contactRepository: ContactRepository,
+    @Lazy private val appointmentRepository: AppointmentRepository,
+    @Lazy private val calendarRepository: CalendarRepository,
+    @Lazy private val sharedCalendarRepository: SharedCalendarRepository,
+    @Lazy private val googleCalendarRepository: GoogleCalendarRepository,
+    @Lazy private val contactRepository: ContactRepository,
     private val slotService: SlotService,
 ) {
     private val log = LoggerFactory.getLogger(AppointmentService::class.java)
@@ -40,10 +42,23 @@ class AppointmentService(
         for (dto in dtos) {
             try {
                 val status = processSingle(dto, accountName, now, newCalendars)
-                if (status == SaveStatus.STORED) stored++ else skipped++
-            } catch (e: Exception) {
-                log.warn("Skipping appointment syncId={} due to error: {}", dto.syncId, e.message)
+                when (status) {
+                    SaveStatus.STORED -> stored++
+                    SaveStatus.SKIPPED -> skipped++
+                }
+            } catch (e: IllegalArgumentException) {
+                // Known validation errors: invalid calendar reference, access denied, etc.
+                // These are expected failures, not bugs
+                log.debug("Skipping appointment syncId={} due to validation error: {}", dto.syncId, e.message)
                 skipped++
+            } catch (e: IllegalStateException) {
+                // Known state errors: access denied, etc.
+                log.debug("Skipping appointment syncId={} due to state error: {}", dto.syncId, e.message)
+                skipped++
+            } catch (e: Exception) {
+                // Unexpected errors: log and re-throw to prevent silent failures
+                log.error("Failed to process appointment syncId={}: {}", dto.syncId, e.message, e)
+                throw e  // Don't swallow - let the caller see the real error
             }
         }
 
@@ -130,20 +145,13 @@ class AppointmentService(
         // Resolve/upsert GoogleCalendarNode (only for Google-type calendars)
         val googleCal: GoogleCalendarNode? = resolveGoogleCalendar(dto, accountName)
 
-        // Build attendees
+        // Build attendees (contact lookups are no longer persisted - resolved at read time)
         val attendees = dto.attendees.map { a ->
-            val contact = a.email?.let { contactRepository.findByAccountNameAndEmail(accountName, it) }
-                ?: a.contactLookupKey?.let { contactRepository.findByLookupKeyAndAccountName(it, accountName) }
-            AttendeeNode(name = a.name, email = a.email, type = a.type, status = a.status, contact = contact)
+            AttendeeNode(name = a.name, email = a.email, type = a.type, status = a.status)
         }.toMutableList()
 
         // Build reminders
         val reminders = dto.reminders.map { r -> ReminderNode(minutes = r.minutes, method = r.method) }.toMutableList()
-
-        // Soft-archive current version (removes HAS_APPOINTMENT edge, keeps node for history)
-        if (existing != null) {
-            appointmentRepository.removeHasAppointmentEdge(existing.id!!)
-        }
 
         // Resolve the effective calendarId for denormalization
         val effectiveCalendarId = calendarNode?.calendarId ?: dto.sharedCalendarId
@@ -180,13 +188,24 @@ class AppointmentService(
 
         val saved = appointmentRepository.save(node)
 
-        // Add HAS_APPOINTMENT edge from the owning calendar to the new node
-        when {
-            calendarNode != null ->
-                calendarRepository.addHasAppointmentEdge(calendarNode.calendarId, saved.id!!)
-            sharedCal != null ->
-                appointmentRepository.addHasAppointmentEdgeFromSharedCalendar(sharedCal.calendarId, saved.id!!)
-            // Google-only appointment with no calendarNode (should not happen with GOOGLE CalendarNode path)
+        // Atomically swap HAS_APPOINTMENT edge from old to new node
+        // If old edge doesn't exist (first creation), only creates new edge
+        // This prevents race condition where removeEdge succeeds but addEdge fails
+        if (existing != null) {
+            when {
+                calendarNode != null ->
+                    appointmentRepository.swapHasAppointmentEdge(existing.id!!, saved.id!!)
+                sharedCal != null ->
+                    appointmentRepository.swapHasAppointmentEdgeForSharedCalendar(existing.id!!, saved.id!!, sharedCal.calendarId)
+            }
+        } else {
+            // First creation: no old edge to remove, just add new edge
+            when {
+                calendarNode != null ->
+                    appointmentRepository.addHasAppointmentEdge(calendarNode.calendarId, saved.id!!)
+                sharedCal != null ->
+                    appointmentRepository.addHasAppointmentEdgeFromSharedCalendar(sharedCal.calendarId, saved.id!!)
+            }
         }
 
         // Link new version → previous version in history chain

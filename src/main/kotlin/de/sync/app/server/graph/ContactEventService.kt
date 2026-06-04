@@ -12,6 +12,9 @@ import de.sync.app.server.ImDtoRequest
 import de.sync.app.server.OrgDtoRequest
 import de.sync.app.server.PhoneDtoRequest
 import org.slf4j.LoggerFactory
+import org.springframework.cache.annotation.CacheEvict
+import org.springframework.cache.annotation.Cacheable
+import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.security.MessageDigest
@@ -23,15 +26,16 @@ import java.util.UUID
  */
 @Service
 class ContactEventService(
-    private val streamRepository: ContactEventStreamRepository,
-    private val eventRepository: ContactEventRepository,
-    private val projectionRepository: ContactProjectionRepository,
+    @Lazy private val streamRepository: ContactEventStreamRepository,
+    @Lazy private val eventRepository: ContactEventRepository,
+    @Lazy private val projectionRepository: ContactProjectionRepository,
     private val projector: ContactEventProjector,
     private val objectMapper: ObjectMapper,
 ) {
     private val logger = LoggerFactory.getLogger(ContactEventService::class.java)
 
     @Transactional
+    @CacheEvict(value = ["contactEventStreams"], key = "#accountName", allEntries = false)
     fun upsertContact(
         dto: ContactDtoRequest,
         accountName: String,
@@ -53,6 +57,10 @@ class ContactEventService(
         val existingProjection = when {
             existingEvents.isNotEmpty() -> projector.projectFromEvents(stream, existingEvents)
             else -> projectionRepository.findCurrentByAccountNameAndSyncId(accountName, syncId)?.toInMemoryProjection()
+        }
+
+        if (existingProjection != null && existingProjection.deletedAt != null) {
+           return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Deleted - not restored
         }
 
         if (existingProjection != null && stream.lastClientUpdatedAt >= dto.lastUpdatedAt) {
@@ -100,6 +108,7 @@ class ContactEventService(
         return persistLegacyProjection(latestProjection) // Events stored
     }
 
+    @Cacheable(value = arrayOf("contactEventStreams"), key = "#accountName")
     fun getContactEventStreams(
         accountName: String,
         syncIds: Set<String>? = null,
@@ -122,59 +131,64 @@ class ContactEventService(
                     )
                 }
                 
-                val contactEventDtos = events.sortedBy { it.timestamp ?: Long.MAX_VALUE }.map { event ->
-                    val payload = try {
-                        if (event.payload.isNullOrBlank()) {
-                            mapOf<String, Any>()
-                        } else {
-                            val payloadNode = objectMapper.readTree(event.payload)
-                            if (payloadNode.isObject) {
-                                (payloadNode as com.fasterxml.jackson.databind.node.ObjectNode).remove("_hash")
+                if (projection.deletedAt != null) {
+                    null  // Skip deleted contacts
+                } else {
+                    val contactEventDtos = events.sortedBy { it.timestamp ?: Long.MAX_VALUE }.map { event ->
+                        val payload = try {
+                            if (event.payload.isNullOrBlank()) {
+                                mapOf<String, Any>()
+                            } else {
+                                val payloadNode = objectMapper.readTree(event.payload)
+                                if (payloadNode.isObject) {
+                                    (payloadNode as com.fasterxml.jackson.databind.node.ObjectNode).remove("_hash")
+                                }
+                                if (event.eventType == "CONTACT_CREATED") payloadNode.toString()
+                                else objectMapper.treeToValue(payloadNode, Any::class.java) ?: mapOf<String, Any>()
                             }
-                            if (event.eventType == "CONTACT_CREATED") payloadNode.toString()
-                            else objectMapper.treeToValue(payloadNode, Any::class.java) ?: mapOf<String, Any>()
+                        } catch (ex: Exception) {
+                            logger.warn("Failed to parse event payload for {}", event.eventType, ex)
+                            mapOf<String, Any>()
                         }
-                    } catch (ex: Exception) {
-                        logger.warn("Failed to parse event payload for {}", event.eventType, ex)
-                        mapOf<String, Any>()
+                        
+                        ContactEventDto(
+                            eventType = toLegacyResponseEventType(event.eventType.orEmpty()),
+                            payload = payload,
+                            timestamp = event.timestamp ?: 0L,
+                            eventVersionId = event.eventVersionId.orEmpty(),
+                            source = event.source ?: "APP",
+                        )
                     }
-                    
-                    ContactEventDto(
-                        eventType = toLegacyResponseEventType(event.eventType.orEmpty()),
-                        payload = payload,
-                        timestamp = event.timestamp ?: 0L,
-                        eventVersionId = event.eventVersionId.orEmpty(),
-                        source = event.source ?: "APP",
+
+                    ContactWithEventsDto(
+                        syncId = projection.syncId,
+                        lookupKey = projection.lookupKey,
+                        lastEventAt = projection.lastEventAt,
+                        displayName = projection.displayName,
+                        givenName = projection.givenName,
+                        middleName = projection.middleName,
+                        familyName = projection.familyName,
+                        namePrefix = projection.namePrefix,
+                        nameSuffix = projection.nameSuffix,
+                        phoneticGivenName = projection.phoneticGivenName,
+                        phoneticMiddleName = projection.phoneticMiddleName,
+                        phoneticFamilyName = projection.phoneticFamilyName,
+                        phoneNumbers = projection.phoneNumbers.map { PhoneDtoRequest(it.number, it.type, it.label) },
+                        emailAddresses = projection.emailAddresses.map { EmailDtoRequest(it.address, it.type, it.label) },
+                        postalAddresses = projection.postalAddresses.map { AddressDtoRequest(it.street, it.city, it.region, it.postCode, it.country, it.type, it.label) },
+                        organization = projection.organization?.let { OrgDtoRequest(it.company, it.title, it.department) },
+                        instantMessengers = projection.instantMessengers.map { ImDtoRequest(it.handle, it.protocol, it.customProtocol) },
+                        notes = projection.notes?.split("\n")?.filter { it.isNotEmpty() } ?: emptyList(),
+                        eventCount = events.size,
+                        events = contactEventDtos,
                     )
                 }
-
-                ContactWithEventsDto(
-                    syncId = projection.syncId,
-                    lookupKey = projection.lookupKey,
-                    lastUpdatedAt = projection.lastEventAt,
-                    lastEventAt = projection.lastEventAt,
-                    displayName = projection.displayName,
-                    givenName = projection.givenName,
-                    middleName = projection.middleName,
-                    familyName = projection.familyName,
-                    namePrefix = projection.namePrefix,
-                    nameSuffix = projection.nameSuffix,
-                    phoneticGivenName = projection.phoneticGivenName,
-                    phoneticMiddleName = projection.phoneticMiddleName,
-                    phoneticFamilyName = projection.phoneticFamilyName,
-                    phoneNumbers = projection.phoneNumbers.map { PhoneDtoRequest(it.number, it.type, it.label) },
-                    emailAddresses = projection.emailAddresses.map { EmailDtoRequest(it.address, it.type, it.label) },
-                    postalAddresses = projection.postalAddresses.map { AddressDtoRequest(it.street, it.city, it.region, it.postCode, it.country, it.type, it.label) },
-                    organization = projection.organization?.let { OrgDtoRequest(it.company, it.title, it.department) },
-                    instantMessengers = projection.instantMessengers.map { ImDtoRequest(it.handle, it.protocol, it.customProtocol) },
-                    notes = projection.notes?.split("\n")?.filter { it.isNotEmpty() } ?: emptyList(),
-                    eventCount = events.size,
-                    events = contactEventDtos,
-                )
             }
+            .filterNotNull()
             .toList()
     }
 
+    @Cacheable(value = arrayOf("contactEventStreamManifests"), key = "#accountName")
     fun getContactEventStreamsForManifest(
         accountName: String,
         syncIds: Set<String>? = null,
@@ -222,6 +236,7 @@ class ContactEventService(
     }
 
     @Transactional
+    @CacheEvict(value = ["contactEventStreams", "contactEventStreamManifests"], key = "#accountName", allEntries = false)
     fun deleteContactByLookupKey(accountName: String, lookupKey: String): Boolean {
         val stream = streamRepository.findByAccountNameAndLookupKey(accountName, lookupKey)
             ?: projectionRepository.findByAccountNameAndLookupKey(accountName, lookupKey)
@@ -359,7 +374,7 @@ class ContactEventService(
 
         dto.organization?.let { organization ->
             events += buildEventNode(
-                "ORGANIZATION_UPDATED",
+                "ORGANIZATION_ADDED",
                 OrganizationUpdatedEvent(
                     syncId = syncId,
                     accountName = accountName,
@@ -518,8 +533,9 @@ class ContactEventService(
         val incomingOrg = dto.organization
         if (existingOrg?.company != incomingOrg?.company || existingOrg?.title != incomingOrg?.title || existingOrg?.department != incomingOrg?.department) {
             if (incomingOrg != null) {
+                val eventType = if (existingOrg == null) "ORGANIZATION_ADDED" else "ORGANIZATION_UPDATED"
                 events += buildEventNode(
-                    "ORGANIZATION_UPDATED",
+                    eventType,
                     OrganizationUpdatedEvent(syncId, accountName, eventTimestamp++, UUID.randomUUID().toString(), incomingOrg.company, incomingOrg.title, incomingOrg.department),
                     hash,
                 )
@@ -701,6 +717,20 @@ class ContactEventService(
     private fun imKey(im: ImDtoRequest): String = listOf(im.handle, im.protocol.toString(), im.customProtocol).joinToString("|") { it ?: "" }
     private fun addressKey(street: String?, city: String?, region: String?, postCode: String?, country: String?, type: Int, label: String?): String =
         listOf(street, city, region, postCode, country, type.toString(), label).joinToString("|") { it ?: "" }
+
+    // Query methods for SyncController
+    fun isCleanupExecuted(accountName: String): Boolean =
+        projectionRepository.isCleanupExecuted(accountName)
+
+    fun markCleanupExecuted(accountName: String, timestamp: Long) {
+        projectionRepository.markCleanupExecuted(accountName, timestamp)
+    }
+
+    fun findAllActiveByAccountName(accountName: String): List<ContactProjection> =
+        projectionRepository.findAllActiveByAccountName(accountName).map { it.toInMemoryProjection() }
+
+    fun findAllTombstonedByAccountNameAndSyncIdIn(accountName: String, syncIds: List<String>): List<ContactProjection> =
+        projectionRepository.findAllTombstonedByAccountNameAndSyncIdIn(accountName, syncIds).map { it.toInMemoryProjection() }
 }
 
 private fun ContactProjection.withLegacyProjectionId(

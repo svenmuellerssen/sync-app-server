@@ -126,25 +126,35 @@ interface ContactProjectionRepository : Neo4jRepository<LegacyContactProjectionN
     """)
     fun findAllTombstonedByAccountNameAndSyncIdIn(accountName: String, syncIds: List<String>): List<LegacyContactProjectionNode>
 
+     
     @Query("""
-        MATCH (p:ContactProjection {accountName: ${'$'}accountName})-[:HAS_EMAIL]->(e:Email {address: ${'$'}email})
-        WHERE p.deletedAt IS NULL
-        RETURN p LIMIT 1
+        MATCH (p:ContactProjection {accountName: ${'$'}accountName})
+        WHERE p.lookupKey IN ${'$'}lookupKeys AND p.deletedAt IS NULL
+        RETURN p
     """)
-    fun findByAccountNameAndEmail(accountName: String, email: String): LegacyContactProjectionNode?
+    fun findAllActiveByAccountNameAndLookupKeyIn(
+        accountName: String,
+        lookupKeys: List<String>
+    ): List<LegacyContactProjectionNode>
 
     @Query("MATCH (p:ContactProjection) WHERE id(p) = \$id SET p.deletedAt = \$deletedAt")
     fun setDeletedAt(id: Long, deletedAt: Long)
 
-    @Query("MATCH (p:ContactProjection {accountName: ${'$'}accountName}) DETACH DELETE p")
+    @Query("""
+        MATCH (p:ContactProjection {accountName: ${'$'}accountName})
+        DETACH DELETE p
+    """)
     fun deleteAllByAccountName(accountName: String)
 
-    @Query("MATCH (m:SyncCleanupMarker {accountName: ${'$'}accountName}) RETURN count(m) > 0")
+    @Query("""
+        OPTIONAL MATCH (status:CleanupStatus {accountName: ${'$'}accountName})
+        RETURN status IS NOT NULL
+    """)
     fun isCleanupExecuted(accountName: String): Boolean
 
     @Query("""
-        MERGE (m:SyncCleanupMarker {accountName: ${'$'}accountName})
-        ON CREATE SET m.executedAt = ${'$'}executedAt
+        MERGE (status:CleanupStatus {accountName: ${'$'}accountName})
+        SET status.lastExecutedAt = ${'$'}timestamp
     """)
-    fun markCleanupExecuted(accountName: String, executedAt: Long)
+    fun markCleanupExecuted(accountName: String, timestamp: Long)
 }

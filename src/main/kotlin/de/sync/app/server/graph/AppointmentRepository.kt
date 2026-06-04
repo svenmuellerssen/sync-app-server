@@ -136,6 +136,48 @@ interface AppointmentRepository : Neo4jRepository<AppointmentNode, Long> {
     fun deduplicateHasAppointmentEdgesForAccount(accountName: String, now: Long): Long
 
     /**
+     * Atomically swaps the HAS_APPOINTMENT edge from an old appointment to a new one.
+     * Deletes the old edge and creates a new one in a single transaction.
+     * This prevents race conditions where addEdge fails but removeEdge already executed.
+     * 
+     * If oldAppointmentId is null, only creates the new edge (first version case).
+     */
+    @Query("""
+        MATCH (cal)-[r:HAS_APPOINTMENT]->(old:Appointment) 
+        WHERE id(old) = ${'$'}oldAppointmentId AND (cal:CalendarNode OR cal:SharedCalendar)
+        DELETE r
+        WITH cal
+        MATCH (new:Appointment) WHERE id(new) = ${'$'}newAppointmentId
+        MERGE (cal)-[:HAS_APPOINTMENT]->(new)
+    """)
+    fun swapHasAppointmentEdge(oldAppointmentId: Long?, newAppointmentId: Long)
+
+    /**
+     * Atomically swaps the HAS_APPOINTMENT edge from an old appointment to a new one for a shared calendar.
+     * More specific variant that ensures the swap happens within the same shared calendar context.
+     */
+    @Query("""
+        MATCH (sc:SharedCalendar {calendarId: ${'$'}calendarId})-[r:HAS_APPOINTMENT]->(old:Appointment) 
+        WHERE id(old) = ${'$'}oldAppointmentId
+        DELETE r
+        WITH sc
+        MATCH (new:Appointment) WHERE id(new) = ${'$'}newAppointmentId
+        MERGE (sc)-[:HAS_APPOINTMENT]->(new)
+    """)
+    fun swapHasAppointmentEdgeForSharedCalendar(oldAppointmentId: Long, newAppointmentId: Long, calendarId: String)
+
+    /**
+     * Creates a HAS_APPOINTMENT edge from a CalendarNode to an AppointmentNode (personal appointments).
+     * Used when saving a new version for the first time (no old edge to remove).
+     */
+    @Query("""
+        MATCH (cal:CalendarNode {calendarId: ${'$'}calendarId}), (a:Appointment)
+        WHERE id(a) = ${'$'}appointmentId
+        MERGE (cal)-[:HAS_APPOINTMENT]->(a)
+    """)
+    fun addHasAppointmentEdge(calendarId: String, appointmentId: Long)
+
+    /**
      * Creates a HAS_APPOINTMENT edge from a SharedCalendarNode to an AppointmentNode.
      * Used when saving a new version of a shared-calendar appointment.
      */

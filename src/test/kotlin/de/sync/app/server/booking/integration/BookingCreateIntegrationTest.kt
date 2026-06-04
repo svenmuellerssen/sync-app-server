@@ -445,7 +445,7 @@ class BookingCreateIntegrationTest {
     }
 
     @Test
-    fun `1-6-3 POST booking with startTime equals other endTime returns 409`() {
+    fun `1-6-3 POST booking with startTime equals other endTime returns 201`() {
         createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
@@ -459,11 +459,11 @@ class BookingCreateIntegrationTest {
                 .header("X-Sync-Token", validToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request))
-        ).andExpect(status().isConflict)
+        ).andExpect(status().isCreated)
     }
 
     @Test
-    fun `1-6-4 POST booking with endTime equals other startTime returns 409`() {
+    fun `1-6-4 POST booking with endTime equals other startTime returns 201`() {
         createReferenceBooking()
         val request = mapOf(
             "title" to "Test",
@@ -477,7 +477,7 @@ class BookingCreateIntegrationTest {
                 .header("X-Sync-Token", validToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request))
-        ).andExpect(status().isConflict)
+        ).andExpect(status().isCreated)
     }
 
     @Test

@@ -6,7 +6,6 @@ import de.sync.app.server.dto.ManifestRequest
 import de.sync.app.server.dto.ManifestResponse
 import de.sync.app.server.graph.AppointmentRepository
 import de.sync.app.server.graph.ContactEventService
-import de.sync.app.server.graph.ContactProjectionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.ResponseEntity
@@ -23,7 +22,6 @@ data class CleanupOnceResponse(val executed: Boolean)
 @RestController
 @RequestMapping("/sync")
 class SyncController(
-    private val projectionRepository: ContactProjectionRepository,
     private val contactEventService: ContactEventService,
     private val appointmentRepository: AppointmentRepository,
     private val sharedCalendarRepository: SharedCalendarRepository,
@@ -56,20 +54,20 @@ class SyncController(
         req: HttpServletRequest,
     ): ResponseEntity<CleanupOnceResponse> {
         val accountName = req.getAttribute("accountName") as String
-        if (projectionRepository.isCleanupExecuted(accountName)) {
+        if (contactEventService.isCleanupExecuted(accountName)) {
             return ResponseEntity.ok(CleanupOnceResponse(executed = false))
         }
 
         contactEventService.deleteAllForAccount(accountName)
         appointmentRepository.deleteAllByAccountName(accountName)
         slotService.invalidateAccount(accountName)
-        projectionRepository.markCleanupExecuted(accountName, System.currentTimeMillis())
+        contactEventService.markCleanupExecuted(accountName, System.currentTimeMillis())
         return ResponseEntity.ok(CleanupOnceResponse(executed = true))
     }
 
     private fun buildContactManifest(request: ManifestRequest, accountName: String): ContactManifest {
         val localMap = request.contacts.associateBy { it.syncId }
-        val serverNodes = projectionRepository.findAllActiveByAccountName(accountName)
+        val serverNodes = contactEventService.findAllActiveByAccountName(accountName)
         val serverMap = serverNodes.associateBy { it.syncId }
 
         // Tombstone check: syncIds reported by phone that were explicitly deleted on the server.
@@ -77,7 +75,7 @@ class SyncController(
         // (old version archived with deletedAt, new version active with deletedAt=null).
         val localSyncIds = localMap.keys.toList()
         val tombstoneSyncIds = if (localSyncIds.isEmpty()) emptySet()
-            else projectionRepository.findAllTombstonedByAccountNameAndSyncIdIn(accountName, localSyncIds)
+            else contactEventService.findAllTombstonedByAccountNameAndSyncIdIn(accountName, localSyncIds)
                 .map { it.syncId }.toSet()
 
         val missingOnPhone = serverMap.keys - localMap.keys

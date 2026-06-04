@@ -135,6 +135,10 @@ class ContactEventProjector(
                     organization = OrganizationNode(company = event.company, title = event.title, department = event.department)
                 }
 
+                "ORGANIZATION_ADDED" -> parseEvent(eventNode, OrganizationUpdatedEvent::class.java)?.let { event ->
+                    organization = OrganizationNode(company = event.company, title = event.title, department = event.department)
+                }
+
                 "ORGANIZATION_REMOVED" -> parseEvent(eventNode, OrganizationRemovedEvent::class.java)?.let { event ->
                     organization = null
                 }
