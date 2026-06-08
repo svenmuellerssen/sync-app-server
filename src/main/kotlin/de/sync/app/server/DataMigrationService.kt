@@ -29,6 +29,7 @@ class DataMigrationService(private val driver: Driver) : CommandLineRunner {
 
     override fun run(vararg args: String) {
         migrateDeployCleanupOnce()
+        migrateLegacyContactNodes()
         migrateAppointmentVersioning()
         migrateCalendarNodesAndHasAppointment()
         migrateSharedCalendarOwnsCalendar()
@@ -108,6 +109,33 @@ class DataMigrationService(private val driver: Driver) : CommandLineRunner {
 
     private companion object {
         const val DEPLOY_CLEANUP_MARKER_ID = "deploy-cleanup-v2"
+    }
+
+    /**
+     * Migration 0b: Remove orphaned legacy Contact nodes once event-sourced contacts are active.
+     *
+     * Only deletes Contact nodes that have no incoming relationships at all. Nodes that are still
+     * referenced by GoogleCalendar members, version chains, or other legacy links are preserved.
+     * This migration is idempotent and safe to run on every startup.
+     */
+    private fun migrateLegacyContactNodes() {
+        driver.session().use { session ->
+            val result = session.run(
+                """
+                MATCH (c:Contact)
+                WHERE NOT EXISTS {
+                    MATCH (incoming)-[]->(c)
+                }
+                WITH collect(c) AS rows
+                FOREACH (row IN rows | DETACH DELETE row)
+                RETURN size(rows) AS removed
+                """.trimIndent()
+            )
+            val removed = result.single()["removed"].asLong()
+            if (removed > 0) {
+                log.info("Migration 0b (legacy contact cleanup): removed {} orphaned Contact nodes", removed)
+            }
+        }
     }
 
     private fun migrateAppointmentVersioning() {

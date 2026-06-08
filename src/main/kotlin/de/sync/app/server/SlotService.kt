@@ -4,6 +4,7 @@ import de.sync.app.server.graph.AppointmentNode
 import de.sync.app.server.graph.AppointmentRepository
 import de.sync.app.server.graph.BookingNode
 import de.sync.app.server.graph.BookingRepository
+import de.sync.app.server.slot.BusyInterval
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.annotation.Lazy
@@ -30,6 +31,11 @@ class SlotService(
 
     private val logger = LoggerFactory.getLogger(SlotService::class.java)
 
+    fun findBusyIntervals(accountName: String, fromTime: Long, toTime: Long): List<BusyInterval> {
+        require(toTime > fromTime) { "to must be later than from" }
+        return collectBusyIntervals(accountName, fromTime, toTime, includePastDays = true, useAllAppointments = true)
+    }
+
     fun findAvailableSlots(accountName: String, fromIso: String, toIso: String, durationMinutes: Long): List<TimeSlot> {
         require(durationMinutes in 1L..480) { "duration must be between 1 and 480 minutes (8h)" }
 
@@ -54,7 +60,7 @@ class SlotService(
             else -> Pair<Long, Long>(originalFrom, originalTo)
         }
 
-        val busyIntervals = collectBusyIntervals(accountName, from, to)
+        val busyIntervals = collectBusyIntervals(accountName, from, to, includePastDays = false, useAllAppointments = false)
         val durationMs = TimeUnit.MINUTES.toMillis(durationMinutes)
         val slots = mutableListOf<TimeSlot>()
 
@@ -101,9 +107,15 @@ class SlotService(
         }
     }
 
-    private fun collectBusyIntervals(accountName: String, from: Long, to: Long): List<BusyInterval> {
+    private fun collectBusyIntervals(
+        accountName: String,
+        from: Long,
+        to: Long,
+        includePastDays: Boolean,
+        useAllAppointments: Boolean,
+    ): List<BusyInterval> {
         val intervals = daysBetween(from, to).flatMap { day ->
-            getOrBuildDayBucket(accountName, day)
+            getOrBuildDayBucket(accountName, day, includePastDays, useAllAppointments)
                 .mapNotNull { interval ->
                     val start = max(interval.start, from)
                     val end = min(interval.end, to)
@@ -113,11 +125,16 @@ class SlotService(
         return merge(intervals)
     }
 
-    private fun getOrBuildDayBucket(accountName: String, day: LocalDate): List<BusyInterval> {
+    private fun getOrBuildDayBucket(
+        accountName: String,
+        day: LocalDate,
+        includePastDays: Boolean,
+        useAllAppointments: Boolean,
+    ): List<BusyInterval> {
         val endOfDay = day.plusDays(1).atStartOfDay(ZONE).toInstant().toEpochMilli()
 
         // Days entirely in the past can never produce future booking slots — skip cache and DB query.
-        if (endOfDay <= System.currentTimeMillis()) return emptyList()
+        if (!includePastDays && endOfDay <= System.currentTimeMillis()) return emptyList()
 
         val key = cacheKey(accountName, day)
         decodeBusyIntervals(jsonRedisTemplate.opsForValue().get(key))?.let { return it }
@@ -129,12 +146,23 @@ class SlotService(
         val queryFrom = startOfDay - PADDING_MS
         val queryTo = endOfDay + PADDING_MS
 
-        val appointments = appointmentRepository.findAllOverlappingRange(accountName, queryFrom, queryTo).mapNotNull { apt ->
-            try {
-                busyIntervalFor(day, apt.startTime(), apt.endTime())
-            } catch (e: java.time.format.DateTimeParseException) {
-                logger.warn("Skipping appointment syncId='${apt.syncId}': unparseable duration '${apt.duration}': ${e.message}")
-                null
+        val appointments = if (useAllAppointments) {
+            appointmentRepository.findAllByAccountName(accountName).flatMap { apt ->
+                try {
+                    appointmentBusyIntervalsForDay(day, apt)
+                } catch (e: java.time.format.DateTimeParseException) {
+                    logger.warn("Skipping appointment syncId='${apt.syncId}': unparseable duration '${apt.duration}': ${e.message}")
+                    emptyList()
+                }
+            }.filter { it.end > queryFrom && it.start < queryTo }
+        } else {
+            appointmentRepository.findAllOverlappingRange(accountName, queryFrom, queryTo).mapNotNull { apt ->
+                try {
+                    busyIntervalFor(day, apt.startTime(), apt.endTime())
+                } catch (e: java.time.format.DateTimeParseException) {
+                    logger.warn("Skipping appointment syncId='${apt.syncId}': unparseable duration '${apt.duration}': ${e.message}")
+                    null
+                }
             }
         }
         val bookings = bookingRepository.findAllOverlappingRange(accountName, queryFrom, queryTo).mapNotNull {
@@ -144,6 +172,34 @@ class SlotService(
         val merged = merge(appointments + bookings)
         jsonRedisTemplate.opsForValue().set(key, merged, Duration.ofMinutes(15))
         return merged
+    }
+
+    private fun appointmentBusyIntervalsForDay(day: LocalDate, appointment: AppointmentNode): List<BusyInterval> {
+        return expandAppointmentOccurrences(appointment).mapNotNull { (start, end) ->
+            busyIntervalFor(day, start, end)
+        }
+    }
+
+    private fun expandAppointmentOccurrences(appointment: AppointmentNode): List<Pair<Long, Long>> {
+        val start = appointment.startTime()
+        val end = appointment.endTime()
+        val duration = end - start
+        val rule = appointment.rrule
+
+        if (rule.isNullOrBlank() || !rule.contains("FREQ=WEEKLY")) {
+            return listOf(start to end)
+        }
+
+        val count = Regex("""COUNT=(\d+)""").find(rule)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        if (count <= 1) return listOf(start to end)
+
+        val zone = runCatching { ZoneId.of(appointment.timezone) }.getOrDefault(ZONE)
+        val baseStart = Instant.ofEpochMilli(start).atZone(zone)
+
+        return (0 until count).map { weekOffset ->
+            val occurrenceStart = baseStart.plusWeeks(weekOffset.toLong()).toInstant().toEpochMilli()
+            occurrenceStart to (occurrenceStart + duration)
+        }
     }
 
     private fun busyIntervalFor(day: LocalDate, start: Long, end: Long): BusyInterval? {
@@ -234,9 +290,4 @@ class SlotService(
 data class TimeSlot(
     val start: String,
     val end: String,
-)
-
-private data class BusyInterval(
-    val start: Long,
-    val end: Long,
 )

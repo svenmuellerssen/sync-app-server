@@ -252,6 +252,83 @@ class DataMigrationServiceIntegrationTest {
             .isEqualTo(1)
     }
 
+    @Test
+    fun `sollte orphaned ContactNode-Knoten vollstaendig loeschen wenn keine gueltige Nutzung mehr existiert`() {
+        createLegacyContact(accountName = "mig6-a", syncId = "mig6-orphan-1", lookupKey = "lk-mig6-orphan-1")
+        createLegacyContact(accountName = "mig6-a", syncId = "mig6-orphan-2", lookupKey = "lk-mig6-orphan-2")
+        markDeployCleanupAsDone()
+
+        migrationService.run()
+
+        assertThat(countLegacyContactsByAccount("mig6-a"))
+            .describedAs("orphan legacy contacts should be removed by MIG-6 cleanup")
+            .isZero()
+    }
+
+    @Test
+    fun `sollte ContactProjection und Event-Streams unveraendert lassen wenn Legacy-ContactNodes bereinigt werden`() {
+        driver.session().use { session ->
+            session.run(
+                """
+                CREATE (:ContactProjection {accountName: 'mig6-b', syncId: 'projection-1', lookupKey: 'lk-projection-1'})
+                CREATE (:ContactEventStream {accountName: 'mig6-b', syncId: 'projection-1'})
+                CREATE (:ContactEvent {eventVersionId: 'mig6-event-1', timestamp: 1, eventType: 'CONTACT_CREATED', payload: '{}', source: 'APP'})
+                """.trimIndent()
+            )
+        }
+        createLegacyContact(accountName = "mig6-b", syncId = "mig6-b-orphan", lookupKey = "lk-mig6-b-orphan")
+        markDeployCleanupAsDone()
+
+        migrationService.run()
+
+        assertThat(countLegacyContactsByAccount("mig6-b")).isZero()
+        assertThat(countNodes("ContactProjection")).isEqualTo(1)
+        assertThat(countNodes("ContactEventStream")).isEqualTo(1)
+        assertThat(countNodes("ContactEvent")).isEqualTo(1)
+    }
+
+    @Test
+    fun `sollte Legacy-ContactNodes nicht loeschen wenn sie noch aktiv referenziert sind`() {
+        createLegacyContact(accountName = "mig6-c", syncId = "mig6-c-referenced", lookupKey = "lk-mig6-c-referenced")
+        createLegacyContact(accountName = "mig6-c", syncId = "mig6-c-orphan", lookupKey = "lk-mig6-c-orphan")
+        createGoogleCalendarMembership("mig6-c", "mig6-c-referenced")
+        markDeployCleanupAsDone()
+
+        migrationService.run()
+
+        assertThat(findLegacyContactSyncIdsByAccount("mig6-c"))
+            .containsExactly("mig6-c-referenced")
+    }
+
+    @Test
+    fun `sollte Cleanup account-isoliert ausfuehren und keine aktiven Kontakte anderer Accounts anfassen`() {
+        createLegacyContact(accountName = "mig6-d-a", syncId = "mig6-d-a-orphan", lookupKey = "lk-mig6-d-a-orphan")
+        createLegacyContact(accountName = "mig6-d-b", syncId = "mig6-d-b-active", lookupKey = "lk-mig6-d-b-active")
+        createGoogleCalendarMembership("mig6-d-b", "mig6-d-b-active")
+        markDeployCleanupAsDone()
+
+        migrationService.run()
+
+        assertThat(countLegacyContactsByAccount("mig6-d-a")).isZero()
+        assertThat(findLegacyContactSyncIdsByAccount("mig6-d-b"))
+            .containsExactly("mig6-d-b-active")
+    }
+
+    @Test
+    fun `sollte Cleanup idempotent ausfuehren wenn er mehrfach hintereinander laeuft`() {
+        createLegacyContact(accountName = "mig6-e", syncId = "mig6-e-orphan", lookupKey = "lk-mig6-e-orphan")
+        markDeployCleanupAsDone()
+
+        migrationService.run()
+        val afterFirstRun = countLegacyContactsByAccount("mig6-e")
+
+        migrationService.run()
+        val afterSecondRun = countLegacyContactsByAccount("mig6-e")
+
+        assertThat(afterFirstRun).isZero()
+        assertThat(afterSecondRun).isEqualTo(afterFirstRun)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -292,6 +369,70 @@ class DataMigrationServiceIntegrationTest {
             )
             result.single()["cnt"].asLong() > 0
         }
+
+    private fun countLegacyContactsByAccount(accountName: String): Long =
+        driver.session().use { session ->
+            session.run(
+                "MATCH (c:Contact {accountName: \$accountName}) RETURN count(c) AS cnt",
+                mapOf("accountName" to accountName),
+            ).single()["cnt"].asLong()
+        }
+
+    private fun findLegacyContactSyncIdsByAccount(accountName: String): List<String> =
+        driver.session().use { session ->
+            session.run(
+                """
+                MATCH (c:Contact {accountName: ${'$'}accountName})
+                RETURN c.syncId AS syncId
+                ORDER BY syncId
+                """.trimIndent(),
+                mapOf("accountName" to accountName),
+            ).list { it["syncId"].asString() }
+        }
+
+    private fun createLegacyContact(accountName: String, syncId: String, lookupKey: String) {
+        driver.session().use { session ->
+            session.run(
+                """
+                CREATE (:Contact {
+                    versionId: randomUUID(),
+                    syncId: ${'$'}syncId,
+                    lookupKey: ${'$'}lookupKey,
+                    accountName: ${'$'}accountName,
+                    lastUpdatedAt: 1,
+                    createdAt: 1,
+                    deletedAt: null
+                })
+                """.trimIndent(),
+                mapOf(
+                    "syncId" to syncId,
+                    "lookupKey" to lookupKey,
+                    "accountName" to accountName,
+                ),
+            ).consume()
+        }
+    }
+
+    private fun createGoogleCalendarMembership(accountName: String, syncId: String) {
+        driver.session().use { session ->
+            session.run(
+                """
+                MATCH (c:Contact {accountName: ${'$'}accountName, syncId: ${'$'}syncId})
+                CREATE (g:GoogleCalendar {
+                    calendarId: randomUUID(),
+                    displayName: 'MIG-6 Calendar',
+                    calendarAccountName: ${'$'}accountName,
+                    accountName: ${'$'}accountName
+                })
+                CREATE (g)-[:HAS_MEMBER]->(c)
+                """.trimIndent(),
+                mapOf(
+                    "accountName" to accountName,
+                    "syncId" to syncId,
+                ),
+            ).consume()
+        }
+    }
 
     private fun markDeployCleanupAsDone() {
         driver.session().use { session ->

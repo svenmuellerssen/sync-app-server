@@ -174,11 +174,11 @@ data class LegacyContactProjectionNode(
     val phoneticMiddleName: String? = null,
     val phoneticFamilyName: String? = null,
     val notes: String? = null,
-    @Relationship(type = "HAS_PHONE") val phoneNumbers: MutableList<PhoneNumberNode> = mutableListOf(),
-    @Relationship(type = "HAS_EMAIL") val emailAddresses: MutableList<EmailNode> = mutableListOf(),
-    @Relationship(type = "HAS_ADDRESS") val postalAddresses: MutableList<PostalAddressNode> = mutableListOf(),
-    @Relationship(type = "HAS_ORGANIZATION") val organization: OrganizationNode? = null,
-    @Relationship(type = "HAS_IM") val instantMessengers: MutableList<InstantMessengerNode> = mutableListOf(),
+    @Relationship(type = "HAS_PHONE", direction = Relationship.Direction.OUTGOING) val phoneNumbers: MutableList<PhoneNumberNode> = mutableListOf(),
+    @Relationship(type = "HAS_EMAIL", direction = Relationship.Direction.OUTGOING) val emailAddresses: MutableList<EmailNode> = mutableListOf(),
+    @Relationship(type = "HAS_ADDRESS", direction = Relationship.Direction.OUTGOING) val postalAddresses: MutableList<PostalAddressNode> = mutableListOf(),
+    @Relationship(type = "HAS_ORGANIZATION", direction = Relationship.Direction.OUTGOING) val organization: OrganizationNode? = null,
+    @Relationship(type = "HAS_IM", direction = Relationship.Direction.OUTGOING) val instantMessengers: MutableList<InstantMessengerNode> = mutableListOf(),
 )
 
 fun LegacyContactProjectionNode.toInMemoryProjection() = ContactProjection(

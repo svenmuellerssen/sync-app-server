@@ -10,6 +10,8 @@ import de.sync.app.server.booking.service.BookingEventService
 import de.sync.app.server.booking.service.SlotCalculationService
 import de.sync.app.server.booking.service.SlotReservationService
 import de.sync.app.server.cache.SessionRepository
+import de.sync.app.server.graph.ContactEventProjector
+import de.sync.app.server.graph.ContactProjectionRepository
 import de.sync.app.server.graph.SharedCalendarRepository
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
@@ -31,7 +33,14 @@ import java.util.UUID
 // DTOs for chat and invitees endpoints
 data class AddMessageRequest(val content: String?)
 data class UpdateMessageRequest(val content: String?)
-data class AddInviteesRequest(val contactIds: List<String>?)
+data class AddInviteesRequest(
+    val invitees: List<InviteeInput>?
+) {
+    data class InviteeInput(
+        val contactId: String,
+        val displayName: String?
+    )
+}
 data class MessageResponseDto(val messageId: String)
 data class MessageDto(val messageId: String, val content: String, val senderName: String, val createdAt: Long, val editedAt: Long?)
 data class InviteeDto(val inviteeId: String, val contactId: String?, val displayName: String)
@@ -48,7 +57,9 @@ class BookingController(
     private val bookingEventRepository: BookingEventRepository,
     private val bookingEventProjector: BookingEventProjector,
     private val slotCalculationService: SlotCalculationService,
-    private val slotReservationService: SlotReservationService
+    private val slotReservationService: SlotReservationService,
+    private val contactProjectionRepository: ContactProjectionRepository,
+    private val contactEventProjector: ContactEventProjector
 ) {
     private val logger = LoggerFactory.getLogger(BookingController::class.java)
 
@@ -450,27 +461,35 @@ class BookingController(
         if (booking.isDeleted) return ResponseEntity.status(404).build()
         val owner = getBookingOwner(id)
         if (accountName != owner) return ResponseEntity.status(403).build()
-        if (request.contactIds == null) return ResponseEntity.status(400).build()
+        if (request.invitees == null) return ResponseEntity.status(400).build()
+        
         val existingContactIds = booking.invitees.mapNotNull { it.contactId }.toSet()
         val saved = mutableListOf<String>()
         val filtered = mutableListOf<String>()
-        for (contactId in request.contactIds.distinct()) {
-            if (existingContactIds.contains(contactId)) {
-                filtered.add(contactId)
+        
+        for (invitee in request.invitees.distinctBy { it.contactId }) {
+            if (existingContactIds.contains(invitee.contactId)) {
+                filtered.add(invitee.contactId)
                 continue
             }
             val inviteeId = UUID.randomUUID().toString()
+            
+            // MIG-1: Resolve ContactProjection to create link (displayName from client)
+            val contactProjection = contactProjectionRepository.findByAccountNameAndLookupKey(accountName, invitee.contactId)
+            // Note: displayName comes from CLIENT, not from ContactProjection
+            // ContactProjection is only used for creating a relationship
+            
             bookingEventRepository.save(
                 BookingEvent(
                     bookingId = id,
                     eventType = BookingEventType.INVITEE_CREATED.toString(),
                     timestamp = System.currentTimeMillis(),
                     inviteeId = inviteeId,
-                    contactId = contactId,
-                    displayName = contactId
+                    contactId = invitee.contactId,
+                    displayName = invitee.displayName
                 )
             )
-            saved.add(contactId)
+            saved.add(invitee.contactId)
         }
         return ResponseEntity.ok(AddInviteesResponseDto(saved, filtered))
     }

@@ -243,6 +243,14 @@ interface AppointmentRepository : Neo4jRepository<AppointmentNode, Long> {
     @Query("MATCH (sc:SharedCalendar)-[:HAS_APPOINTMENT]->(a:Appointment) WHERE sc.calendarId IN \$calendarIds AND sc.deletedAt IS NULL AND a.deletedAt IS NULL RETURN a")
     fun findAllCurrentBySharedCalendarIds(calendarIds: List<String>): List<AppointmentNode>
 
+    /** Returns all non-deleted appointments stored directly under the accountName. */
+    @Query("""
+        MATCH (a:Appointment {accountName: ${'$'}accountName})
+        WHERE a.deletedAt IS NULL
+        RETURN a ORDER BY a.dtStart ASC
+    """)
+    fun findAllByAccountName(accountName: String): List<AppointmentNode>
+
     /**
      * Returns all appointments that overlap [from, to) and are visible to the given account on their device.
      * Covers exactly what the phone can display:
@@ -287,4 +295,3 @@ interface AppointmentRepository : Neo4jRepository<AppointmentNode, Long> {
     """)
     fun archiveOrphanedPersonalAppointments(accountName: String, knownSyncIds: List<String>, now: Long)
 }
-

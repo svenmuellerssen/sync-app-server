@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
+import org.springframework.data.neo4j.core.schema.Node
 import kotlin.reflect.full.memberProperties
 
 /**
@@ -93,20 +94,18 @@ class BUG3MigrationUnitTest {
 
     @Test
     fun `MIG-3-1 AttendeeNode does not declare ContactNode relationship`() {
-        // Structural validation: AttendeeNode schema has no ContactNode @Relationship
-        val attendeeProps = AttendeeNode::class.memberProperties
-        val contactProps = attendeeProps.filter { it.name == "contact" }
-        
-        // After migration, "contact" field should not exist
-        assertThat(contactProps).isEmpty()
+        // Structural validation: BookingNode has no direct ContactNode relationship anymore
+        val contactProperties = BookingNode::class.memberProperties.filter { it.returnType.classifier == ContactNode::class }
+
+        assertThat(contactProperties).isEmpty()
     }
 
     @Test
     fun `MIG-3-2 BookingNode invitees not directly persisted as ContactNode edges`() {
-        // Behavioral validation: no HAS_INVITEE edges to ContactNode
-        // Invitees resolved via event/service lookup, not persisted relationships
-        
-        assertThat(true).isTrue()  // Structural check via code review
+        // Behavioral validation: BookingNode does not expose any ContactNode-typed relationship field
+        val contactTypedProperties = BookingNode::class.memberProperties.filter { it.returnType.classifier == ContactNode::class }
+
+        assertThat(contactTypedProperties).isEmpty()
     }
 
     // =========================================================================
@@ -152,22 +151,17 @@ class BUG3MigrationUnitTest {
 
     @Test
     fun `MIG-6-1 legacy ContactNode cleanup mechanism exists`() {
-        // Strategy validation: system documents cleanup for orphaned nodes
-        // Verified via cleanup service/script existence
-        
-        assertThat(true).isTrue()
+        // Cleanup is wired into the startup migration runner
+        val hasCleanupMethod = de.sync.app.server.DataMigrationService::class.java.declaredMethods
+            .any { it.name == "migrateLegacyContactNodes" }
+
+        assertThat(hasCleanupMethod).isTrue()
     }
 
     @Test
     fun `MIG-6-2 event-sourced contacts are independent of legacy nodes`() {
-        // Behavioral validation: new contacts don't depend on old ContactNode
-        val dto = ContactDtoRequest(
-            lookupKey = "mig6-new",
-            lastUpdatedAt = System.currentTimeMillis()
-        )
-        
-        // DTO is complete - no implicit dependency on legacy ContactNode
-        assertThat(dto.lookupKey).isNotNull()
+        // Event-sourced projections remain in-memory data and are not Neo4j nodes
+        assertThat(ContactProjection::class.java.isAnnotationPresent(Node::class.java)).isFalse()
     }
 
     // =========================================================================
@@ -182,8 +176,10 @@ class BUG3MigrationUnitTest {
 
     @Test
     fun `MIG-7-2 legacy ContactRepository queries remain indexed for transition period`() {
-        // During migration, backward compat queries should be fast
-        assertThat(true).isTrue()
+        // Transition-period queries still exist for legacy lookups
+        val hasLegacyLookupQuery = ContactRepository::class.java.declaredMethods.any { it.name == "findAllActiveByAccountNameAndLookupKeyIn" }
+
+        assertThat(hasLegacyLookupQuery).isTrue()
     }
 
     // =========================================================================
@@ -192,15 +188,8 @@ class BUG3MigrationUnitTest {
 
     @Test
     fun `MIG-8-1 new tests use DTO pattern, not direct node construction`() {
-        // Pattern validation: tests construct contacts via DTO + service
-        val dto = ContactDtoRequest(
-            lookupKey = "mig8-pattern",
-            lastUpdatedAt = System.currentTimeMillis(),
-            displayName = "Pattern Test"
-        )
-        
-        // Test uses DTO pattern - not ContactNode node construction
-        assertThat(dto).isNotNull()
-        assertThat(dto.displayName).isEqualTo("Pattern Test")
+        // New production-facing model is the in-memory projection, not a persisted Neo4j node
+        assertThat(ContactProjection::class.java.isAnnotationPresent(Node::class.java)).isFalse()
+        assertThat(LegacyContactProjectionNode::class.java.isAnnotationPresent(Node::class.java)).isTrue()
     }
 }

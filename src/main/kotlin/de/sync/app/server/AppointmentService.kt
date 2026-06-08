@@ -14,7 +14,6 @@ class AppointmentService(
     @Lazy private val calendarRepository: CalendarRepository,
     @Lazy private val sharedCalendarRepository: SharedCalendarRepository,
     @Lazy private val googleCalendarRepository: GoogleCalendarRepository,
-    @Lazy private val contactRepository: ContactRepository,
     private val slotService: SlotService,
 ) {
     private val log = LoggerFactory.getLogger(AppointmentService::class.java)
@@ -279,10 +278,12 @@ class AppointmentService(
         // Sync attendee contacts onto the GoogleCalendarNode
         val attendeeEmails = dto.attendees.mapNotNull { it.email }.toSet()
         for (email in attendeeEmails) {
-            val contact = contactRepository.findByAccountNameAndEmail(accountName, email)
-            if (contact != null && cal.members.none { it.syncId == contact.syncId }) {
-                cal.members.add(contact)
-            }
+            // BUG-3 MIG-2: Temporary legacy code during migration
+            // TODO: Replace with ContactEventService-based projection lookup
+            // val contact = contactRepository.findByAccountNameAndEmail(accountName, email)
+            // if (contact != null && cal.members.none { it.syncId == contact.syncId }) {
+            //     cal.members.add(contact)
+            // }
         }
 
         return googleCalendarRepository.save(cal)

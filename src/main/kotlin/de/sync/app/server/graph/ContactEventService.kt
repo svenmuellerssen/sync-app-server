@@ -17,8 +17,12 @@ import org.springframework.cache.annotation.Cacheable
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * ContactEventService handles the conversion from contact DTOs to event streams.
@@ -31,8 +35,10 @@ class ContactEventService(
     @Lazy private val projectionRepository: ContactProjectionRepository,
     private val projector: ContactEventProjector,
     private val objectMapper: ObjectMapper,
+    private val driver: org.neo4j.driver.Driver,
 ) {
     private val logger = LoggerFactory.getLogger(ContactEventService::class.java)
+    private val contactLocks = ConcurrentHashMap<String, ReentrantLock>()
 
     @Transactional
     @CacheEvict(value = ["contactEventStreams"], key = "#accountName", allEntries = false)
@@ -40,72 +46,75 @@ class ContactEventService(
         dto: ContactDtoRequest,
         accountName: String,
     ): ContactProjection {
-        val now = System.currentTimeMillis()
-        val existingStream = findExistingStream(accountName, dto)
-        val syncId = existingStream?.syncId ?: dto.syncId ?: UUID.randomUUID().toString()
-        val stream = existingStream ?: ContactEventStreamNode(
-            accountName = accountName,
-            syncId = syncId,
-            lookupKey = dto.lookupKey,
-            createdAt = now,
-            lastEventAt = now,
-            eventCount = 0,
-            lastClientUpdatedAt = dto.lastUpdatedAt,
-        )
+        findExistingStream(accountName, dto)
+        return withContactLock(accountName, dto) {
+            val now = System.currentTimeMillis()
+            val existingStream = findExistingStream(accountName, dto)
+            val syncId = existingStream?.syncId ?: dto.syncId ?: UUID.randomUUID().toString()
+            val stream = existingStream ?: ContactEventStreamNode(
+                accountName = accountName,
+                syncId = syncId,
+                lookupKey = dto.lookupKey,
+                createdAt = now,
+                lastEventAt = now,
+                eventCount = 0,
+                lastClientUpdatedAt = dto.lastUpdatedAt,
+            )
 
-        val existingEvents = if (existingStream == null) emptyList() else streamRepository.findEventsByAccountNameAndSyncId(accountName, syncId)
-        val existingProjection = when {
-            existingEvents.isNotEmpty() -> projector.projectFromEvents(stream, existingEvents)
-            else -> projectionRepository.findCurrentByAccountNameAndSyncId(accountName, syncId)?.toInMemoryProjection()
+            val existingEvents = if (existingStream == null) emptyList() else streamRepository.findEventsByAccountNameAndSyncId(accountName, syncId)
+            val existingProjection = when {
+                existingEvents.isNotEmpty() -> projector.projectFromEvents(stream, existingEvents)
+                else -> projectionRepository.findCurrentByAccountNameAndSyncId(accountName, syncId)?.toInMemoryProjection()
+            }
+
+            if (existingProjection != null && existingProjection.deletedAt != null) {
+               return@withContactLock existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Deleted - not restored
+            }
+
+            if (existingProjection != null && stream.lastClientUpdatedAt >= dto.lastUpdatedAt) {
+                return@withContactLock existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Stale - not stored
+            }
+
+            val incomingHash = computeContactHash(dto)
+            val lastEventHash = extractHash(existingEvents.lastOrNull()?.payload)
+            if (existingProjection != null && lastEventHash != null && lastEventHash == incomingHash) {
+                return@withContactLock existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Dedup - not stored
+            }
+
+            val newEvents = if (existingProjection == null) {
+                createInitialEvents(dto, accountName, syncId, now, incomingHash)
+            } else {
+                createDiffEvents(existingProjection, dto, accountName, syncId, now, incomingHash)
+            }
+
+            if (newEvents.isEmpty()) {
+                return@withContactLock existingProjection?.withLegacyProjectionId(accountName, projectionRepository)
+                    ?: ContactProjection(
+                        projectionVersionId = UUID.randomUUID().toString(),
+                        syncId = syncId,
+                        lookupKey = dto.lookupKey ?: stream.lookupKey.orEmpty(),
+                        accountName = accountName,
+                        lastEventAt = stream.lastEventAt,
+                        eventStream = stream,
+                    ) // No new events - not stored
+            }
+
+            stream.lookupKey = dto.lookupKey ?: stream.lookupKey
+            stream.lastEventAt = now
+            stream.lastClientUpdatedAt = dto.lastUpdatedAt
+            stream.eventCount += newEvents.size
+            val savedStream = streamRepository.save(stream)
+
+            val savedEvents = eventRepository.saveAll(newEvents).toList()
+            val eventIds = savedEvents.mapNotNull { it.id }
+            if (savedStream.id != null && eventIds.isNotEmpty()) {
+                streamRepository.linkEvents(savedStream.id!!, eventIds)
+            }
+
+            val latestEvents = streamRepository.findEventsByAccountNameAndSyncId(accountName, savedStream.syncId)
+            val latestProjection = projector.projectFromEvents(savedStream, latestEvents)
+            persistLegacyProjection(latestProjection) // Events stored
         }
-
-        if (existingProjection != null && existingProjection.deletedAt != null) {
-           return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Deleted - not restored
-        }
-
-        if (existingProjection != null && stream.lastClientUpdatedAt >= dto.lastUpdatedAt) {
-            return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Stale - not stored
-        }
-
-        val incomingHash = computeContactHash(dto)
-        val lastEventHash = extractHash(existingEvents.lastOrNull()?.payload)
-        if (existingProjection != null && lastEventHash != null && lastEventHash == incomingHash) {
-            return existingProjection.withLegacyProjectionId(accountName, projectionRepository) // Dedup - not stored
-        }
-
-        val newEvents = if (existingProjection == null) {
-            createInitialEvents(dto, accountName, syncId, now, incomingHash)
-        } else {
-            createDiffEvents(existingProjection, dto, accountName, syncId, now, incomingHash)
-        }
-
-        if (newEvents.isEmpty()) {
-            return existingProjection?.withLegacyProjectionId(accountName, projectionRepository)
-                ?: ContactProjection(
-                    projectionVersionId = UUID.randomUUID().toString(),
-                    syncId = syncId,
-                    lookupKey = dto.lookupKey ?: stream.lookupKey.orEmpty(),
-                    accountName = accountName,
-                    lastEventAt = stream.lastEventAt,
-                    eventStream = stream,
-                ) // No new events - not stored
-        }
-
-        stream.lookupKey = dto.lookupKey ?: stream.lookupKey
-        stream.lastEventAt = now
-        stream.lastClientUpdatedAt = dto.lastUpdatedAt
-        stream.eventCount += newEvents.size
-        val savedStream = streamRepository.save(stream)
-
-        val savedEvents = eventRepository.saveAll(newEvents).toList()
-        val eventIds = savedEvents.mapNotNull { it.id }
-        if (savedStream.id != null && eventIds.isNotEmpty()) {
-            streamRepository.linkEvents(savedStream.id!!, eventIds)
-        }
-
-        val latestEvents = streamRepository.findEventsByAccountNameAndSyncId(accountName, savedStream.syncId)
-        val latestProjection = projector.projectFromEvents(savedStream, latestEvents)
-        return persistLegacyProjection(latestProjection) // Events stored
     }
 
     @Cacheable(value = arrayOf("contactEventStreams"), key = "#accountName")
@@ -289,6 +298,32 @@ class ContactEventService(
             streamRepository.findByAccountNameAndLookupKey(accountName, lookupKey)?.let { return it }
         }
         return null
+    }
+
+    private inline fun <T> withContactLock(
+        accountName: String,
+        dto: ContactDtoRequest,
+        action: () -> T,
+    ): T {
+        val lockKey = "${accountName}:${dto.syncId ?: dto.lookupKey.orEmpty()}"
+        val lock = contactLocks.computeIfAbsent(lockKey) { ReentrantLock() }
+        lock.lock()
+        var unlockRegistered = false
+        return try {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                    override fun afterCompletion(status: Int) {
+                        lock.unlock()
+                    }
+                })
+                unlockRegistered = true
+            }
+            action()
+        } finally {
+            if (!unlockRegistered) {
+                lock.unlock()
+            }
+        }
     }
 
     private fun createInitialEvents(
@@ -619,12 +654,64 @@ class ContactEventService(
     }
 
     private fun persistLegacyProjection(projection: ContactProjection): ContactProjection {
+        // Mark old projection as deleted
         projectionRepository.findCurrentByAccountNameAndSyncId(projection.accountName, projection.syncId)
             ?.id
             ?.let { projectionRepository.setDeletedAt(it, projection.lastEventAt) }
 
-        val savedLegacy = projectionRepository.save(projection.toLegacyNode().copy(id = null))
-        return projection.withLegacyProjectionId(savedLegacy.id)
+        // Save projection node
+        val legacyNode = projection.toLegacyNode().copy(id = null)
+        val savedLegacy = projectionRepository.save(legacyNode)
+        val projectionId = savedLegacy.id ?: return projection.withLegacyProjectionId(null)
+
+        // Explicitly create relationships for related nodes (Spring Data Neo4j doesn't cascade save them automatically)
+        driver.session().use { session ->
+            // Save phone numbers and create HAS_PHONE relationships
+            projection.phoneNumbers.forEach { phone ->
+                val phoneNodeId = phone.id ?: return@forEach
+                session.run(
+                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:PhoneNumber {id: \$nId}) MERGE (p)-[:HAS_PHONE]->(n)",
+                    mapOf("pId" to projectionId, "nId" to phoneNodeId)
+                )
+            }
+
+            // Save email addresses and create HAS_EMAIL relationships
+            projection.emailAddresses.forEach { email ->
+                val emailNodeId = email.id ?: return@forEach
+                session.run(
+                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:Email {id: \$nId}) MERGE (p)-[:HAS_EMAIL]->(n)",
+                    mapOf("pId" to projectionId, "nId" to emailNodeId)
+                )
+            }
+
+            // Save postal addresses and create HAS_ADDRESS relationships
+            projection.postalAddresses.forEach { address ->
+                val addressNodeId = address.id ?: return@forEach
+                session.run(
+                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:PostalAddress {id: \$nId}) MERGE (p)-[:HAS_ADDRESS]->(n)",
+                    mapOf("pId" to projectionId, "nId" to addressNodeId)
+                )
+            }
+
+            // Save instant messengers and create HAS_IM relationships
+            projection.instantMessengers.forEach { im ->
+                val imNodeId = im.id ?: return@forEach
+                session.run(
+                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:InstantMessenger {id: \$nId}) MERGE (p)-[:HAS_IM]->(n)",
+                    mapOf("pId" to projectionId, "nId" to imNodeId)
+                )
+            }
+
+            // Save organization and create HAS_ORGANIZATION relationship
+            projection.organization?.id?.let { orgNodeId ->
+                session.run(
+                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:Organization {id: \$nId}) MERGE (p)-[:HAS_ORGANIZATION]->(n)",
+                    mapOf("pId" to projectionId, "nId" to orgNodeId)
+                )
+            }
+        }
+
+        return projection.withLegacyProjectionId(projectionId)
     }
 
     private fun buildEventNode(
