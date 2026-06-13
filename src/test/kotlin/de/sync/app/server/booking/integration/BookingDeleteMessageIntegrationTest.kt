@@ -115,7 +115,7 @@ class BookingDeleteMessageIntegrationTest {
 
         bookingEventRepository.save(BookingEvent(
             bookingId = BOOKING_ID,
-            eventType = BookingEventType.INVITEE_CREATED.toString(),
+            eventType = BookingEventType.ATTENDEE_ADDED.toString(),
             timestamp = System.currentTimeMillis() - 900,
             inviteeId = "invitee-1",
             contactId = "contact1",

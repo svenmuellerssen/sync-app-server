@@ -104,25 +104,10 @@ class BookingEventProjector {
                         )
                     }
                 }
-                "INVITEE_CREATED" -> {
-                    if (booking != null) {
-                        val attendee = BookingAttendee(
-                            attendeeId = event.payload["inviteeId"] as String,
-                            contactId = event.payload["contactId"] as? String,
-                            displayName = event.payload["displayName"] as String,
-                        )
-                        booking = booking.copy(attendees = booking.attendees + attendee)
-                    }
+                "INVITEE_CREATED", "INVITEE_REMOVED" -> {
+                    throw IllegalArgumentException("Event type '${event.eventType}' is no longer supported. Use ATTENDEE_ADDED or ATTENDEE_REMOVED instead.")
                 }
-                "INVITEE_REMOVED" -> {
-                    if (booking != null) {
-                        val attendeeId = event.payload["inviteeId"] as String
-                        booking = booking.copy(
-                            attendees = booking.attendees.filter { it.attendeeId != attendeeId }
-                        )
-                    }
-                }
-                "ATTENDEE_CREATED" -> {
+                "ATTENDEE_ADDED" -> {
                     if (booking != null) {
                         val attendee = BookingAttendee(
                             attendeeId = event.attendeeId ?: event.payload["attendeeId"] as String,

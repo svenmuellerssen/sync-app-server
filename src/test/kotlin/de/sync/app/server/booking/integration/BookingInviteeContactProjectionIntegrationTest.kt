@@ -170,9 +170,9 @@ class BookingInviteeContactProjectionIntegrationTest {
         )
             .andExpect(status().isOk)
 
-        // Assert: ATTENDEE_CREATED event uses CLIENT displayName (NOT from ContactProjection)
+        // Assert: ATTENDEE_ADDED event uses CLIENT displayName (NOT from ContactProjection)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_ADDED.toString() &&
             it.contactId == CONTACT_ID_WITH_PROJECTION
         }
         assertEquals(1, events.size)
@@ -195,9 +195,9 @@ class BookingInviteeContactProjectionIntegrationTest {
         )
             .andExpect(status().isOk)
 
-        // Assert: ATTENDEE_CREATED event uses CLIENT displayName (no projection available, but that's OK)
+        // Assert: ATTENDEE_ADDED event uses CLIENT displayName (no projection available, but that's OK)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_ADDED.toString() &&
             it.contactId == CONTACT_ID_WITHOUT_PROJECTION
         }
         assertEquals(1, events.size)
@@ -218,7 +218,7 @@ class BookingInviteeContactProjectionIntegrationTest {
 
         // Assert: Attendee event was created with contactId preserved (for later resolution if contact is synced)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.ATTENDEE_CREATED.toString()
+            it.eventType == BookingEventType.ATTENDEE_ADDED.toString()
         }
         assertEquals(1, events.size)
         assertEquals(CONTACT_ID_WITHOUT_PROJECTION, events[0].contactId)
@@ -239,7 +239,7 @@ class BookingInviteeContactProjectionIntegrationTest {
 
         // Assert: Only one invitee event was created (duplicate filtered)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_ADDED.toString() &&
             it.contactId == CONTACT_ID_WITH_PROJECTION
         }
         assertEquals(1, events.size)
@@ -275,7 +275,7 @@ class BookingInviteeContactProjectionIntegrationTest {
         val linkedCount = driver.session().use { session ->
             session.run(
                 """
-                MATCH (:BookingEvent {bookingId: ${'$'}bookingId, eventType: 'ATTENDEE_CREATED', contactId: ${'$'}lookupKey})-[:HAS_CONTACT_PROJECTION]->(c:ContactProjection {accountName: ${'$'}accountName, lookupKey: ${'$'}lookupKey})
+                MATCH (:BookingEvent {bookingId: ${'$'}bookingId, eventType: 'ATTENDEE_ADDED', contactId: ${'$'}lookupKey})-[:HAS_CONTACT_PROJECTION]->(c:ContactProjection {accountName: ${'$'}accountName, lookupKey: ${'$'}lookupKey})
                 RETURN count(c) AS cnt
                 """.trimIndent(),
                 mapOf(

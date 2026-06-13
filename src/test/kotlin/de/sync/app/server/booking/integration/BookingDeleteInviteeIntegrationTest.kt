@@ -115,7 +115,7 @@ class BookingDeleteInviteeIntegrationTest {
 
         bookingEventRepository.save(BookingEvent(
             bookingId = BOOKING_ID,
-            eventType = BookingEventType.INVITEE_CREATED.toString(),
+            eventType = BookingEventType.ATTENDEE_ADDED.toString(),
             timestamp = System.currentTimeMillis() - 900,
             inviteeId = "invitee-1",
             contactId = "contact1",
@@ -161,7 +161,7 @@ class BookingDeleteInviteeIntegrationTest {
     @Test fun `12-1-4 DELETE by non-owner returns 403`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1").header("X-Sync-Token", "member")).andExpect(status().isForbidden)
     @Test fun `12-1-5 DELETE unauthorized returns 403`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1").header("X-Sync-Token", "outsider")).andExpect(status().isForbidden)
     @Test fun `12-1-6 DELETE requires authentication`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1")).andExpect(status().isUnauthorized)
-    @Test fun `12-1-7 DELETE emits INVITEE_REMOVED event`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1").header("X-Sync-Token", "token")).andExpect(status().isNoContent)
+    @Test fun `12-1-7 DELETE emits ATTENDEE_REMOVED event`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1").header("X-Sync-Token", "token")).andExpect(status().isNoContent)
     @Test fun `12-1-8 DELETE soft-deleted booking returns 404`() = mockMvc.perform(delete("/booking/550e8400-deleted/invitees/contact1").header("X-Sync-Token", "token")).andExpect(status().isNotFound)
     @Test fun `12-1-9 DELETE already deleted returns 404`() = mockMvc.perform(delete("/booking/550e8400-e29b-41d4-a716-446655440000/invitees/contact1").header("X-Sync-Token", "token")).andExpect(status().isNotFound)
 }

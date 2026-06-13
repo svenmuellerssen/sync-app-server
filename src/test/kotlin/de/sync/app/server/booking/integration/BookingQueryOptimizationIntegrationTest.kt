@@ -477,7 +477,7 @@ class BookingQueryOptimizationIntegrationTest {
         // Create 30 invitees for this booking
         repeat(30) { i ->
             val inviteeEvent = BookingEvent(
-                eventType = "INVITEE_CREATED",
+                eventType = "ATTENDEE_ADDED",
                 bookingId = bookingId,
                 timestamp = now + (i * 1000),
                 accountName = accountName,
@@ -488,7 +488,7 @@ class BookingQueryOptimizationIntegrationTest {
         // Act: Batch load all invitees in one query
         val queryTime = System.nanoTime()
         val allEvents = bookingEventRepository.findAll()
-        val invitees = allEvents.filter { it.bookingId == bookingId && it.eventType == "INVITEE_CREATED" }
+        val invitees = allEvents.filter { it.bookingId == bookingId && it.eventType == "ATTENDEE_ADDED" }
         val duration = (System.nanoTime() - queryTime) / 1_000_000L
 
         // Assert: Batch loading invitees should be efficient
@@ -516,7 +516,7 @@ class BookingQueryOptimizationIntegrationTest {
 
         repeat(100) { i ->
             val relatedEvent = BookingEvent(
-                eventType = if (i % 2 == 0) "MESSAGE_ADDED" else "INVITEE_CREATED",
+                eventType = if (i % 2 == 0) "MESSAGE_ADDED" else "ATTENDEE_ADDED",
                 bookingId = bookingId,
                 timestamp = now + (i * 1000),
                 accountName = accountName,

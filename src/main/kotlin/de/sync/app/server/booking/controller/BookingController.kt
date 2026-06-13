@@ -485,7 +485,7 @@ class BookingController(
             val savedEvent = bookingEventRepository.save(
                 BookingEvent(
                     bookingId = id,
-                    eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                    eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                     timestamp = System.currentTimeMillis(),
                     inviteeId = attendeeId,
                     contactId = attendee.contactId,
@@ -548,109 +548,6 @@ class BookingController(
         return ResponseEntity.noContent().build()
     }
 
-    // ── POST /{id}/invitees ───────────────────────────────────────────────────
-
-    @PostMapping("/{id}/invitees")
-    fun addInvitees(
-        @RequestHeader("X-Sync-Token") token: String,
-        @PathVariable id: String,
-        @RequestBody request: AddAttendeesRequest
-    ): ResponseEntity<AddAttendeesResponseDto> {
-        logger.warn("DEPRECATED: POST /booking/$id/invitees called - Please use POST /booking/$id/attendees instead")
-        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
-        val events = bookingEventRepository.findByBookingId(id)
-        if (events.isEmpty()) return ResponseEntity.status(404).build()
-        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
-        if (booking.isDeleted) return ResponseEntity.status(404).build()
-        val owner = getBookingOwner(id)
-        if (accountName != owner) return ResponseEntity.status(403).build()
-        if (request.attendees == null) return ResponseEntity.status(400).build()
-        
-        val existingContactIds = booking.attendees.mapNotNull { it.contactId }.toSet()
-        val saved = mutableListOf<String>()
-        val filtered = mutableListOf<String>()
-        
-        for (attendee in request.attendees.distinctBy { it.contactId }) {
-            if (existingContactIds.contains(attendee.contactId)) {
-                filtered.add(attendee.contactId)
-                continue
-            }
-            val attendeeId = UUID.randomUUID().toString()
-            
-            val savedEvent = bookingEventRepository.save(
-                BookingEvent(
-                    bookingId = id,
-                    eventType = BookingEventType.INVITEE_CREATED.toString(),
-                    timestamp = System.currentTimeMillis(),
-                    inviteeId = attendeeId,
-                    contactId = attendee.contactId,
-                    displayName = attendee.displayName
-                )
-            )
-            bookingEventRepository.linkInviteeEventToContactProjection(savedEvent.eventId, accountName, attendee.contactId)
-            saved.add(attendee.contactId)
-        }
-        return ResponseEntity.ok()
-            .header("Deprecation", "true")
-            .header("Link", "</booking/{id}/attendees>; rel=\"successor-version\"")
-            .body(AddAttendeesResponseDto(saved, filtered))
-    }
-
-    // ── GET /{id}/invitees ────────────────────────────────────────────────────
-
-    @GetMapping("/{id}/invitees")
-    @Transactional(readOnly = true)
-    fun getInvitees(
-        @RequestHeader("X-Sync-Token") token: String,
-        @PathVariable id: String
-    ): ResponseEntity<List<AttendeeDto>> {
-        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
-        val events = bookingEventRepository.findByBookingId(id)
-        if (events.isEmpty()) return ResponseEntity.status(404).build()
-        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
-        if (booking.isDeleted) return ResponseEntity.status(404).build()
-        val owner = getBookingOwner(id)
-        val isOwner = accountName == owner
-        val isMember = isAccessible(booking.sharedCalendarId, accountName)
-        if (!isOwner && !isMember) return ResponseEntity.status(403).build()
-        val dtos = booking.attendees.map { AttendeeDto(it.attendeeId, it.contactId, it.displayName) }
-        return ResponseEntity.ok()
-            .header("Deprecation", "true")
-            .header("Link", "</booking/{id}/attendees>; rel=\"successor-version\"")
-            .body(dtos)
-    }
-
-    // ── DELETE /{id}/invitees/{contactId} ────────────────────────────────────
-
-    @DeleteMapping("/{id}/invitees/{contactId}")
-    fun deleteInvitee(
-        @RequestHeader("X-Sync-Token") token: String,
-        @PathVariable id: String,
-        @PathVariable contactId: String
-    ): ResponseEntity<Void> {
-        val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
-        val events = bookingEventRepository.findByBookingId(id)
-        if (events.isEmpty()) return ResponseEntity.status(404).build()
-        val booking = try { bookingEventProjector.projectFromEvents(events) } catch (e: Exception) { return ResponseEntity.status(404).build() }
-        if (booking.isDeleted) return ResponseEntity.status(404).build()
-        val owner = getBookingOwner(id)
-        if (accountName != owner) return ResponseEntity.status(403).build()
-        val attendee = booking.attendees.find { it.contactId == contactId }
-            ?: return ResponseEntity.status(404).build()
-        bookingEventRepository.save(
-            BookingEvent(
-                bookingId = id,
-                eventType = BookingEventType.INVITEE_REMOVED.toString(),
-                timestamp = System.currentTimeMillis(),
-                inviteeId = attendee.attendeeId,
-                contactId = contactId
-            )
-        )
-        return ResponseEntity.noContent()
-            .header("Deprecation", "true")
-            .header("Link", "</booking/{id}/attendees>; rel=\"successor-version\"")
-            .build()
-    }
 
     // ── GET /slots/available ──────────────────────────────────────────────────
 

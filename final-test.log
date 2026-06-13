@@ -1,0 +1,36 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :clean
+> Task :checkKotlinGradlePluginConfigurationErrors
+> Task :processResources
+> Task :processTestResources
+
+> Task :compileKotlin
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/AppointmentSyncService.kt:110:53 Elvis operator (?:) always returns the left operand of non-nullable type Long
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/AppointmentSyncService.kt:111:52 Elvis operator (?:) always returns the left operand of non-nullable type Long
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/ContactsControllerEventSourced.kt:64:32 Unnecessary safe call on a non-null receiver of type String
+
+> Task :compileJava NO-SOURCE
+> Task :classes
+> Task :compileTestKotlin
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/SyncControllerIntegrationTest.kt:255:13 Variable 'response' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/SyncControllerIntegrationTest.kt:391:13 Variable 'sharedCalendarId' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:151:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:203:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:237:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:277:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:321:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:367:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:424:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:481:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:517:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:550:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingQueryOptimizationIntegrationTest.kt:146:13 Variable 'targetStart' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/graph/ContactEventServiceUploadIntegrationTest.kt:1265:86 Unnecessary safe call on a non-null receiver of type Any
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/graph/ContactProjectionCachingIntegrationTest.kt:63:24 'flushAll(): Unit' is deprecated. Deprecated in Java
+
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses
+> Task :test
+
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended

@@ -1,0 +1,97 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :checkKotlinGradlePluginConfigurationErrors
+> Task :processResources UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+
+> Task :compileKotlin
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/AppointmentSyncService.kt:110:53 Elvis operator (?:) always returns the left operand of non-nullable type Long
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/AppointmentSyncService.kt:111:52 Elvis operator (?:) always returns the left operand of non-nullable type Long
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/main/kotlin/de/sync/app/server/ContactsControllerEventSourced.kt:64:32 Unnecessary safe call on a non-null receiver of type String
+
+> Task :compileJava NO-SOURCE
+> Task :classes UP-TO-DATE
+
+> Task :compileTestKotlin
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/SyncControllerIntegrationTest.kt:255:13 Variable 'response' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/SyncControllerIntegrationTest.kt:391:13 Variable 'sharedCalendarId' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:151:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:203:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:237:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:277:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:321:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:367:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:424:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:481:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:517:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingE2EIntegrationTest.kt:550:61 Unnecessary non-null assertion (!!) on a non-null receiver of type String
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/booking/integration/BookingQueryOptimizationIntegrationTest.kt:146:13 Variable 'targetStart' is never used
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/graph/ContactEventServiceUploadIntegrationTest.kt:1265:86 Unnecessary safe call on a non-null receiver of type Any
+w: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/graph/ContactProjectionCachingIntegrationTest.kt:63:24 'flushAll(): Unit' is deprecated. Deprecated in Java
+
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :test
+
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+2026-06-13T09:12:02.157+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2135547685
+2026-06-13T09:12:02.157+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36041
+2026-06-13T09:12:02.391+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1786466875
+2026-06-13T09:12:02.391+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36044
+2026-06-13T09:12:02.447+02:00  INFO 16524 --- [sync-app-server] [ecutorLoop-13-5] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Reconnecting, last destination was localhost/<unresolved>:36053
+2026-06-13T09:12:02.448+02:00  WARN 16524 --- [sync-app-server] [oEventLoop-16-4] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Cannot reconnect to [localhost/<unresolved>:36053]: Connection refused: getsockopt: localhost/127.0.0.1:36053
+2026-06-13T09:12:02.599+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1591316603
+2026-06-13T09:12:02.600+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36048
+2026-06-13T09:12:02.807+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 255472144
+2026-06-13T09:12:02.807+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36052
+2026-06-13T09:12:03.013+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1432831714
+2026-06-13T09:12:03.013+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36056
+2026-06-13T09:12:03.228+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2062357773
+2026-06-13T09:12:03.228+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36060
+2026-06-13T09:12:03.457+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 608260739
+2026-06-13T09:12:03.457+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36064
+2026-06-13T09:12:03.670+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2109661878
+2026-06-13T09:12:03.670+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36068
+2026-06-13T09:12:03.895+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 556041667
+2026-06-13T09:12:03.895+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36072
+2026-06-13T09:12:04.117+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 81423650
+2026-06-13T09:12:04.117+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36076
+2026-06-13T09:12:04.351+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 114940325
+2026-06-13T09:12:04.351+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36079
+2026-06-13T09:12:04.563+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1048683883
+2026-06-13T09:12:04.563+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36083
+2026-06-13T09:12:04.787+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 638163427
+2026-06-13T09:12:04.787+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36087
+2026-06-13T09:12:04.997+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1974522829
+2026-06-13T09:12:04.997+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36091
+2026-06-13T09:12:05.221+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1091013654
+2026-06-13T09:12:05.221+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36095
+2026-06-13T09:12:05.445+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1974246249
+2026-06-13T09:12:05.445+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36099
+2026-06-13T09:12:05.650+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 295166379
+2026-06-13T09:12:05.650+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36103
+2026-06-13T09:12:05.780+02:00  INFO 16524 --- [sync-app-server] [ecutorLoop-67-5] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Reconnecting, last destination was localhost/<unresolved>:36108
+2026-06-13T09:12:05.782+02:00  WARN 16524 --- [sync-app-server] [oEventLoop-70-4] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Cannot reconnect to [localhost/<unresolved>:36108]: Connection refused: getsockopt: localhost/127.0.0.1:36108
+2026-06-13T09:12:05.878+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1000403472
+2026-06-13T09:12:05.878+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36107
+2026-06-13T09:12:06.096+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 40237587
+2026-06-13T09:12:06.096+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36111
+2026-06-13T09:12:06.315+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1465264226
+2026-06-13T09:12:06.315+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36115
+2026-06-13T09:12:06.534+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2074263460
+2026-06-13T09:12:06.534+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36119
+2026-06-13T09:12:06.756+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1640918768
+2026-06-13T09:12:06.756+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36123
+2026-06-13T09:12:06.987+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1010009429
+2026-06-13T09:12:06.987+02:00  INFO 16524 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:36127
+
+[Incubating] Problems report is available at: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 14m 42s
+6 actionable tasks: 4 executed, 2 up-to-date

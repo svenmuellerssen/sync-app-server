@@ -82,12 +82,12 @@ class BookingAttendeeRenameIntegrationTest {
     }
 
     @Test
-    @DisplayName("sollte ATTENDEE_CREATED Event speichern können")
+    @DisplayName("sollte ATTENDEE_ADDED Event speichern können")
     fun shouldSaveAttendeeCreatedEvent() {
         val event = BookingEvent(
             eventId = "evt-att-1",
             bookingId = CURRENT_BOOKING_ID,
-            eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+            eventType = BookingEventType.ATTENDEE_ADDED.toString(),
             inviteeId = ATTENDEE_ID_1,
             contactId = CONTACT_ID_1,
             displayName = "Alice Smith",
@@ -97,7 +97,7 @@ class BookingAttendeeRenameIntegrationTest {
         val saved = bookingEventRepository.save(event)
         
         assertThat(saved.eventId).isEqualTo("evt-att-1")
-        assertThat(saved.eventType).isEqualTo(BookingEventType.ATTENDEE_CREATED.toString())
+        assertThat(saved.eventType).isEqualTo(BookingEventType.ATTENDEE_ADDED.toString())
         assertThat(saved.inviteeId).isEqualTo(ATTENDEE_ID_1)
         assertThat(saved.displayName).isEqualTo("Alice Smith")
     }
@@ -110,7 +110,7 @@ class BookingAttendeeRenameIntegrationTest {
             BookingEvent(
                 eventId = "evt-att-create",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_1,
                 contactId = CONTACT_ID_1,
                 displayName = "Alice Smith",
@@ -134,14 +134,14 @@ class BookingAttendeeRenameIntegrationTest {
     }
 
     @Test
-    @DisplayName("sollte Attendees aus ATTENDEE_CREATED Events projizieren")
+    @DisplayName("sollte Attendees aus ATTENDEE_ADDED Events projizieren")
     fun shouldProjectAttendeesFromEvents() {
-        // Create two ATTENDEE_CREATED events
+        // Create two ATTENDEE_ADDED events
         bookingEventRepository.save(
             BookingEvent(
                 eventId = "evt-1",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_1,
                 contactId = CONTACT_ID_1,
                 displayName = "Alice Smith",
@@ -153,7 +153,7 @@ class BookingAttendeeRenameIntegrationTest {
             BookingEvent(
                 eventId = "evt-2",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_2,
                 contactId = CONTACT_ID_2,
                 displayName = "Bob Jones",
@@ -199,7 +199,7 @@ class BookingAttendeeRenameIntegrationTest {
             BookingEvent(
                 eventId = "evt-alice",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_1,
                 contactId = CONTACT_ID_1,
                 displayName = "Alice Smith",
@@ -211,7 +211,7 @@ class BookingAttendeeRenameIntegrationTest {
             BookingEvent(
                 eventId = "evt-bob",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_2,
                 contactId = CONTACT_ID_2,
                 displayName = "Bob Jones",
@@ -220,7 +220,7 @@ class BookingAttendeeRenameIntegrationTest {
         )
 
         val events = bookingEventRepository.findByBookingId(CURRENT_BOOKING_ID)
-        val attendeeEvents = events.filter { it.eventType == BookingEventType.ATTENDEE_CREATED.toString() }
+        val attendeeEvents = events.filter { it.eventType == BookingEventType.ATTENDEE_ADDED.toString() }
         
         // Should be able to distinguish attendees by contactId
         val alice = attendeeEvents.find { it.contactId == CONTACT_ID_1 }
@@ -240,7 +240,7 @@ class BookingAttendeeRenameIntegrationTest {
             BookingEvent(
                 eventId = "evt-create-removed",
                 bookingId = CURRENT_BOOKING_ID,
-                eventType = BookingEventType.ATTENDEE_CREATED.toString(),
+                eventType = BookingEventType.ATTENDEE_ADDED.toString(),
                 inviteeId = ATTENDEE_ID_1,
                 contactId = CONTACT_ID_1,
                 displayName = "Alice Smith",
