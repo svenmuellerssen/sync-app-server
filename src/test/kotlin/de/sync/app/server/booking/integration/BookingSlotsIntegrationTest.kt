@@ -316,7 +316,7 @@ class BookingSlotsIntegrationTest {
     @Test 
     fun `13-1-17 GET slots excludes reserved slots when other members query same timeframe`() {
         // Member A requests slots and should get slot IDs
-        val responseA = mockMvc.perform(get("/booking/slots/available")
+        mockMvc.perform(get("/booking/slots/available")
             .header("X-Sync-Token", "member")
             .param("startTime", "1000000")
             .param("endTime", "5000000")

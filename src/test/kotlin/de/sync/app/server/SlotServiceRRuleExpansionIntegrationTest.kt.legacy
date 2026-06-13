@@ -76,12 +76,6 @@ class SlotServiceRRuleExpansionIntegrationTest {
         val occurrence1Start = baseMonday.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
         val occurrence1End = baseMonday.atTime(11, 0).atZone(zone).toInstant().toEpochMilli()
 
-        val occurrence2Start = baseMonday.plusWeeks(1).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
-        val occurrence2End = baseMonday.plusWeeks(1).atTime(11, 0).atZone(zone).toInstant().toEpochMilli()
-
-        val occurrence3Start = baseMonday.plusWeeks(2).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
-        val occurrence3End = baseMonday.plusWeeks(2).atTime(11, 0).atZone(zone).toInstant().toEpochMilli()
-
         // Create appointment with RRule
         val appointmentNode = AppointmentNode(
             syncId = "series-1",

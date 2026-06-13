@@ -40,6 +40,7 @@ class ContactProjectionRepositoryCustomImpl(
 /**
  * Extension function to convert in-memory ContactProjection to legacy persisted node.
  */
+@Suppress("UNUSED_PARAMETER")
 private fun ContactProjection.toLegacyNode(stream: ContactEventStreamNode): LegacyContactProjectionNode {
     return LegacyContactProjectionNode(
         id = id,
@@ -60,10 +61,6 @@ private fun ContactProjection.toLegacyNode(stream: ContactEventStreamNode): Lega
         phoneticMiddleName = phoneticMiddleName,
         phoneticFamilyName = phoneticFamilyName,
         notes = notes,
-        phoneNumbers = phoneNumbers.toMutableList(),
-        emailAddresses = emailAddresses.toMutableList(),
-        postalAddresses = postalAddresses.toMutableList(),
-        organization = organization,
-        instantMessengers = instantMessengers.toMutableList()
+        // @Transient fields left at defaults (empty collections/null)
     )
 }

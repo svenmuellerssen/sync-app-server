@@ -2,9 +2,11 @@ package de.sync.app.server.graph
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import de.sync.app.server.ContactDtoRequest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.data.redis.core.RedisTemplate
@@ -46,12 +48,23 @@ class ContactProjectionCachingIntegrationTest {
     @Autowired
     private lateinit var redisTemplate: RedisTemplate<String, String>
 
+    @Autowired
+    private lateinit var contactEventService: ContactEventService
+
+    @Autowired
+    private lateinit var driver: Driver
+
     private lateinit var objectMapper: ObjectMapper
 
     @BeforeEach
     fun setup() {
         objectMapper = ObjectMapper().registerKotlinModule()
-        redisTemplate.getConnectionFactory()?.connection?.flushAll()
+        redisTemplate.execute { connection -> 
+            connection.flushAll()
+        }
+        driver.session().use { session ->
+            session.run("MATCH (n) DETACH DELETE n")
+        }
     }
 
     @Test
@@ -270,4 +283,98 @@ class ContactProjectionCachingIntegrationTest {
         assertThat(deserializedProjection.instantMessengers).hasSize(1)
         assertThat(deserializedProjection.instantMessengers[0].handle).isEqualTo("john.doe")
     }
+
+    @Test
+    @DisplayName("TODO-2.2-1: sollte Manifest-Cache und Full-Stream-Cache nach upsertContact invalidieren")
+    fun shouldInvalidateManifestAndFullStreamCacheAfterUpsert() {
+        val accountName = "cache-opt@example.com"
+        val syncId = "cache-sync-1"
+        val lookupKey = "cache-lookup-1"
+
+        contactEventService.upsertContact(contactDto(syncId, lookupKey, "Alice v1", System.currentTimeMillis()), accountName)
+
+        val initialFull = contactEventService.getContactEventStreams(accountName)
+        val initialManifest = contactEventService.getContactEventStreamsForManifest(accountName)
+        assertThat(initialFull).hasSize(1)
+        assertThat(initialFull.first().displayName).isEqualTo("Alice v1")
+        assertThat(initialManifest).hasSize(1)
+
+        contactEventService.upsertContact(contactDto(syncId, lookupKey, "Alice v2", System.currentTimeMillis() + 1000), accountName)
+
+        val updatedFull = contactEventService.getContactEventStreams(accountName)
+        val updatedManifest = contactEventService.getContactEventStreamsForManifest(accountName)
+
+        assertThat(updatedFull).hasSize(1)
+        assertThat(updatedFull.first().displayName).isEqualTo("Alice v2")
+        assertThat(updatedManifest).hasSize(1)
+        assertThat(updatedManifest.first().events.any { it.eventType == "CONTACT_UPDATED" || it.eventType == "CONTACT_CREATED" }).isTrue()
+    }
+
+    @Test
+    @DisplayName("TODO-2.2-2: sollte Cache pro Account isolieren wenn syncId identisch ist")
+    fun shouldIsolateCachePerAccountWhenSyncIdMatches() {
+        val syncId = "shared-sync-id"
+        contactEventService.upsertContact(contactDto(syncId, "lookup-a", "Account A", System.currentTimeMillis()), "a@example.com")
+        contactEventService.upsertContact(contactDto(syncId, "lookup-b", "Account B", System.currentTimeMillis()), "b@example.com")
+
+        val accountAResult = contactEventService.getContactEventStreams("a@example.com")
+        val accountBResult = contactEventService.getContactEventStreams("b@example.com")
+
+        assertThat(accountAResult).hasSize(1)
+        assertThat(accountAResult.first().displayName).isEqualTo("Account A")
+        assertThat(accountBResult).hasSize(1)
+        assertThat(accountBResult.first().displayName).isEqualTo("Account B")
+    }
+
+    @Test
+    @DisplayName("TODO-2.2-3: sollte leere Ergebnisse cachen und nach upsertContact korrekt neu aufbauen")
+    fun shouldCacheEmptyResultsAndRebuildAfterUpsert() {
+        val accountName = "empty-cache@example.com"
+
+        val emptyResult = contactEventService.getContactEventStreams(accountName)
+        assertThat(emptyResult).isEmpty()
+
+        contactEventService.upsertContact(
+            contactDto("sync-empty-1", "lookup-empty-1", "Now Present", System.currentTimeMillis()),
+            accountName
+        )
+
+        val rebuiltResult = contactEventService.getContactEventStreams(accountName)
+        assertThat(rebuiltResult).hasSize(1)
+        assertThat(rebuiltResult.first().displayName).isEqualTo("Now Present")
+    }
+
+    @Test
+    @DisplayName("TODO-2.2-4: sollte nach deleteContactByLookupKey Cache invalidieren und Tombstone im Manifest zeigen")
+    fun shouldInvalidateCacheOnDeleteAndExposeTombstoneInManifest() {
+        val accountName = "delete-cache@example.com"
+        val syncId = "sync-delete-1"
+        val lookupKey = "lookup-delete-1"
+        val now = System.currentTimeMillis()
+
+        contactEventService.upsertContact(contactDto(syncId, lookupKey, "Delete Me", now), accountName)
+
+        val beforeDeleteFull = contactEventService.getContactEventStreams(accountName)
+        val beforeDeleteManifest = contactEventService.getContactEventStreamsForManifest(accountName)
+        assertThat(beforeDeleteFull).hasSize(1)
+        assertThat(beforeDeleteManifest).hasSize(1)
+
+        val deleted = contactEventService.deleteContactByLookupKey(accountName, lookupKey)
+        assertThat(deleted).isTrue()
+
+        val afterDeleteFull = contactEventService.getContactEventStreams(accountName)
+        val afterDeleteManifest = contactEventService.getContactEventStreamsForManifest(accountName)
+
+        assertThat(afterDeleteFull).isEmpty()
+        assertThat(afterDeleteManifest).hasSize(1)
+        assertThat(afterDeleteManifest.first().events.any { it.eventType == "CONTACT_DELETED" }).isTrue()
+    }
+
+    private fun contactDto(syncId: String, lookupKey: String, displayName: String, lastUpdatedAt: Long): ContactDtoRequest =
+        ContactDtoRequest(
+            syncId = syncId,
+            lookupKey = lookupKey,
+            lastUpdatedAt = lastUpdatedAt,
+            displayName = displayName,
+        )
 }

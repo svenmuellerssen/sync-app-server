@@ -1,0 +1,77 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :checkKotlinGradlePluginConfigurationErrors
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava NO-SOURCE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :compileTestKotlin UP-TO-DATE
+> Task :compileTestJava NO-SOURCE
+> Task :processTestResources UP-TO-DATE
+> Task :testClasses UP-TO-DATE
+> Task :test
+
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+2026-06-12T09:37:13.957+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 376644416
+2026-06-12T09:37:13.958+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34217
+2026-06-12T09:37:14.187+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 473049962
+2026-06-12T09:37:14.187+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34220
+2026-06-12T09:37:14.410+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1417440180
+2026-06-12T09:37:14.410+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34224
+2026-06-12T09:37:14.636+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1376640297
+2026-06-12T09:37:14.636+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34228
+2026-06-12T09:37:14.859+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 407486639
+2026-06-12T09:37:14.860+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34232
+2026-06-12T09:37:15.077+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1035671179
+2026-06-12T09:37:15.077+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34236
+2026-06-12T09:37:15.302+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1904708954
+2026-06-12T09:37:15.302+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34240
+2026-06-12T09:37:15.512+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 660037205
+2026-06-12T09:37:15.512+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34244
+2026-06-12T09:37:15.596+02:00  INFO 21996 --- [sync-app-server] [ecutorLoop-36-7] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Reconnecting, last destination was localhost/<unresolved>:34250
+2026-06-12T09:37:15.597+02:00  WARN 21996 --- [sync-app-server] [oEventLoop-39-5] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Cannot reconnect to [localhost/<unresolved>:34250]: Connection refused: getsockopt: localhost/127.0.0.1:34250
+2026-06-12T09:37:15.738+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1520922129
+2026-06-12T09:37:15.738+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34248
+2026-06-12T09:37:15.974+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 376077872
+2026-06-12T09:37:15.974+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34252
+2026-06-12T09:37:16.215+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2022248994
+2026-06-12T09:37:16.215+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34255
+2026-06-12T09:37:16.433+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1692010382
+2026-06-12T09:37:16.433+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34259
+2026-06-12T09:37:16.653+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 2004802606
+2026-06-12T09:37:16.653+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34263
+2026-06-12T09:37:16.880+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1304396947
+2026-06-12T09:37:16.880+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34267
+2026-06-12T09:37:17.092+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1565366612
+2026-06-12T09:37:17.092+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34271
+2026-06-12T09:37:17.316+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1570035257
+2026-06-12T09:37:17.317+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34275
+2026-06-12T09:37:17.549+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1361832824
+2026-06-12T09:37:17.549+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34279
+2026-06-12T09:37:17.768+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 942623554
+2026-06-12T09:37:17.768+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34283
+2026-06-12T09:37:17.996+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 96609299
+2026-06-12T09:37:17.996+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34287
+2026-06-12T09:37:18.065+02:00  INFO 21996 --- [sync-app-server] [ecutorLoop-75-3] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Reconnecting, last destination was localhost/<unresolved>:34292
+2026-06-12T09:37:18.066+02:00  WARN 21996 --- [sync-app-server] [oEventLoop-78-3] o.n.d.i.l.c.protocol.ConnectionWatchdog  : Cannot reconnect to [localhost/<unresolved>:34292]: Connection refused: getsockopt: localhost/127.0.0.1:34292
+2026-06-12T09:37:18.223+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 149459153
+2026-06-12T09:37:18.223+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34291
+2026-06-12T09:37:18.439+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1950331458
+2026-06-12T09:37:18.439+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34295
+2026-06-12T09:37:18.656+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 1110888601
+2026-06-12T09:37:18.656+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34299
+2026-06-12T09:37:18.871+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 483153728
+2026-06-12T09:37:18.871+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34303
+2026-06-12T09:37:19.090+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.neo4j.driver.internal.InternalDriver   : Closing driver instance 117064360
+2026-06-12T09:37:19.090+02:00  INFO 21996 --- [sync-app-server] [ionShutdownHook] o.n.d.i.async.pool.ConnectionPoolImpl    : Closing connection pool towards localhost:34307
+
+[Incubating] Problems report is available at: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 14m 42s
+6 actionable tasks: 2 executed, 4 up-to-date

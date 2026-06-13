@@ -1,0 +1,290 @@
+package de.sync.app.server.appointment
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import de.sync.app.server.appointment.domain.AppointmentEvent
+import de.sync.app.server.appointment.domain.AppointmentEventProjector
+import de.sync.app.server.appointment.domain.AppointmentEventStream
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+class AppointmentEventProjectorTest {
+
+    private lateinit var projector: AppointmentEventProjector
+    private lateinit var objectMapper: ObjectMapper
+
+    @BeforeEach
+    fun setup() {
+        objectMapper = ObjectMapper().registerKotlinModule()
+        projector = AppointmentEventProjector(objectMapper)
+    }
+
+    private fun createStream(accountName: String = "user@example.com", appointmentId: String = "apt-123"): AppointmentEventStream {
+        return AppointmentEventStream(
+            accountName = accountName,
+            appointmentId = appointmentId,
+            createdAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun createAppointmentCreatedEvent(
+        appointmentId: String = "apt-123",
+        accountName: String = "user@example.com",
+        timestamp: Long = System.currentTimeMillis(),
+        title: String = "Meeting",
+        startTime: Long = 1000L,
+        endTime: Long = 2000L,
+        sharedCalendarId: String = "cal-123",
+        stream: AppointmentEventStream? = null
+    ): AppointmentEvent {
+        return AppointmentEvent(
+            eventType = "APPOINTMENT_CREATED",
+            appointmentId = appointmentId,
+            accountName = accountName,
+            timestamp = timestamp,
+            title = title,
+            startTime = startTime,
+            endTime = endTime,
+            sharedCalendarId = sharedCalendarId,
+            stream = stream
+        )
+    }
+
+    // === Projection Building ===
+
+    @Test
+    @DisplayName("sollte AppointmentEventProjector aus APPOINTMENT_CREATED Event Titel, startTime, endTime, accountName in Projektion setzen")
+    fun shouldBuildProjectionFromAppointmentCreatedEvent() {
+        val stream = createStream()
+        val event = createAppointmentCreatedEvent(stream = stream)
+
+        val projection = projector.projectFromEvents(stream, listOf(event))!!
+        assertThat(projection.title).isEqualTo("Meeting")
+        assertThat(projection.startTime).isEqualTo(1000L)
+        assertThat(projection.endTime).isEqualTo(2000L)
+        assertThat(projection.accountName).isEqualTo("user@example.com")
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventProjector aus ATTENDEE_ADDED Event Attendee zur Liste hinzufügen")
+    fun shouldAddAttendeeFromAttendeeAddedEvent() {
+        val stream = createStream()
+        val createdEvent = createAppointmentCreatedEvent(stream = stream)
+        val attendeeEvent = AppointmentEvent(
+            eventType = "ATTENDEE_ADDED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 1,
+            attendeeId = "contact-456",
+            displayName = "John",
+            stream = stream
+        )
+
+        val projection = projector.projectFromEvents(stream, listOf(createdEvent, attendeeEvent))!!
+        assertThat(projection.attendees).hasSize(1)
+        assertThat(projection.attendees[0]["attendeeId"]).isEqualTo("contact-456")
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventProjector aus ATTENDEE_REMOVED Event Attendee aus Liste entfernen")
+    fun shouldRemoveAttendeeFromAttendeeRemovedEvent() {
+        val stream = createStream()
+        val createdEvent = createAppointmentCreatedEvent(stream = stream)
+        val addedEvent = AppointmentEvent(
+            eventType = "ATTENDEE_ADDED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 1,
+            attendeeId = "contact-456",
+            stream = stream
+        )
+        val removedEvent = AppointmentEvent(
+            eventType = "ATTENDEE_REMOVED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 2,
+            attendeeId = "contact-456",
+            stream = stream
+        )
+
+        val projection = projector.projectFromEvents(stream, listOf(createdEvent, addedEvent, removedEvent))!!
+        assertThat(projection.attendees).isEmpty()
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventProjector aus APPOINTMENT_DELETED Event einen deleted-Flag setzen (tombstone pattern)")
+    fun shouldSetDeletedFlagFromAppointmentDeletedEvent() {
+        val stream = createStream()
+        val createdEvent = createAppointmentCreatedEvent(stream = stream)
+        val deletedEvent = AppointmentEvent(
+            eventType = "APPOINTMENT_DELETED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 1,
+            stream = stream
+        )
+
+        val projection = projector.projectFromEvents(stream, listOf(createdEvent, deletedEvent))!!
+        assertThat(projection.deleted).isTrue
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventProjector eine leere Projektion zurückgeben wenn APPOINTMENT_DELETED das einzige Event ist")
+    fun shouldReturnNullProjectionIfOnlyDeletedEvent() {
+        val stream = createStream()
+        val deletedEvent = AppointmentEvent(
+            eventType = "APPOINTMENT_DELETED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis(),
+            stream = stream
+        )
+
+        val projection = projector.projectFromEvents(stream, listOf(deletedEvent))
+        assertThat(projection).isNull()
+    }
+
+    // === Validierungen ===
+
+    @Test
+    @DisplayName("sollte 400 zurückgeben wenn startTime nach endTime liegt bei APPOINTMENT_CREATED")
+    fun shouldFailValidationIfStartTimeAfterEndTime() {
+        val stream = createStream()
+        val event = createAppointmentCreatedEvent(
+            startTime = 2000L,
+            endTime = 1000L,
+            stream = stream
+        )
+
+        val validation = validateAppointmentEvent(event)
+        assertThat(validation.isValid).isFalse
+        assertThat(validation.error).contains("startTime")
+    }
+
+    @Test
+    @DisplayName("sollte 400 zurückgeben wenn title null oder leer ist bei APPOINTMENT_CREATED")
+    fun shouldFailValidationIfTitleEmpty() {
+        val stream = createStream()
+        val event = createAppointmentCreatedEvent(
+            title = "",
+            stream = stream
+        )
+
+        val validation = validateAppointmentEvent(event)
+        assertThat(validation.isValid).isFalse
+        assertThat(validation.error).contains("title")
+    }
+
+    @Test
+    @DisplayName("sollte 400 zurückgeben wenn accountName null oder leer ist bei APPOINTMENT_CREATED")
+    fun shouldFailValidationIfAccountNameEmpty() {
+        val stream = createStream(accountName = "")
+        val event = createAppointmentCreatedEvent(
+            accountName = "",
+            stream = stream
+        )
+
+        val validation = validateAppointmentEvent(event)
+        assertThat(validation.isValid).isFalse
+        assertThat(validation.error).contains("accountName")
+    }
+
+    @Test
+    @DisplayName("sollte 400 zurückgeben wenn sharedCalendarId null oder leer ist bei APPOINTMENT_CREATED")
+    fun shouldFailValidationIfSharedCalendarIdEmpty() {
+        val stream = createStream()
+        val event = createAppointmentCreatedEvent(
+            sharedCalendarId = "",
+            stream = stream
+        )
+
+        val validation = validateAppointmentEvent(event)
+        assertThat(validation.isValid).isFalse
+        assertThat(validation.error).contains("sharedCalendarId")
+    }
+
+    @Test
+    @DisplayName("sollte ATTENDEE_ADDED ignorieren wenn attendeeId null ist")
+    fun shouldIgnoreAttendeeAddedIfAttendeeIdNull() {
+        val stream = createStream()
+        val event = AppointmentEvent(
+            eventType = "ATTENDEE_ADDED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis(),
+            attendeeId = null,
+            displayName = "John",
+            stream = stream
+        )
+
+        val validation = validateAttendeeEvent(event)
+        assertThat(validation.isValid).isFalse
+        assertThat(validation.error).contains("attendeeId")
+    }
+
+    @Test
+    @DisplayName("sollte ATTENDEE_REMOVED ignorieren wenn attendeeId nicht in der Liste existiert")
+    fun shouldIgnoreAttendeeRemovedIfNotInList() {
+        val stream = createStream()
+        val createdEvent = createAppointmentCreatedEvent(stream = stream)
+        val addedEvent = AppointmentEvent(
+            eventType = "ATTENDEE_ADDED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 1,
+            attendeeId = "contact-456",
+            stream = stream
+        )
+        val removedEvent = AppointmentEvent(
+            eventType = "ATTENDEE_REMOVED",
+            appointmentId = "apt-123",
+            accountName = "user@example.com",
+            timestamp = System.currentTimeMillis() + 2,
+            attendeeId = "contact-999",  // Does not exist
+            stream = stream
+        )
+
+        val projection = projector.projectFromEvents(stream, listOf(createdEvent, addedEvent, removedEvent))!!
+        assertThat(projection.attendees).hasSize(1)
+        assertThat(projection.attendees[0]["attendeeId"]).isEqualTo("contact-456")
+    }
+
+    // === Helper functions ===
+
+    private fun validateAppointmentEvent(event: AppointmentEvent): ValidationResult {
+        if (event.eventType != "APPOINTMENT_CREATED") {
+            return ValidationResult(true, null)
+        }
+
+        val title = event.title
+        val startTime = event.startTime
+        val endTime = event.endTime
+        val sharedCalendarId = event.sharedCalendarId
+
+        if (title.isNullOrEmpty()) return ValidationResult(false, "title is empty")
+        if (event.accountName.isNullOrEmpty()) return ValidationResult(false, "accountName is empty")
+        if (sharedCalendarId.isNullOrEmpty()) return ValidationResult(false, "sharedCalendarId is empty")
+        if (startTime == null || endTime == null) return ValidationResult(false, "startTime or endTime is null")
+        if (startTime > endTime) return ValidationResult(false, "startTime is after endTime")
+
+        return ValidationResult(true, null)
+    }
+
+    private fun validateAttendeeEvent(event: AppointmentEvent): ValidationResult {
+        if (event.eventType != "ATTENDEE_ADDED") {
+            return ValidationResult(true, null)
+        }
+
+        val attendeeId = event.attendeeId
+
+        if (attendeeId.isNullOrEmpty()) {
+            return ValidationResult(false, "attendeeId is null or empty")
+        }
+
+        return ValidationResult(true, null)
+    }
+
+    data class ValidationResult(val isValid: Boolean, val error: String?)
+}

@@ -14,6 +14,8 @@ enum class BookingEventType {
     MESSAGE_DELETED,
     INVITEE_CREATED,
     INVITEE_REMOVED,
+    ATTENDEE_CREATED,
+    ATTENDEE_REMOVED,
     CONTACT_DELETED,
 }
 
@@ -88,6 +90,10 @@ data class BookingEvent(
     // Computed property for backward compatibility with tests
     val type: BookingEventType
         get() = BookingEventType.valueOf(eventType)
+    
+    // Alias for attendeeId (new terminology, same as inviteeId)
+    val attendeeId: String?
+        get() = inviteeId
     
     // Convenience properties for backward compatibility with tests expecting Maps
     val payload: Map<String, Any>

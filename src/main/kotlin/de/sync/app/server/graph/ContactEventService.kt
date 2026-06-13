@@ -92,14 +92,14 @@ class ContactEventService(
                     ?: ContactProjection(
                         projectionVersionId = UUID.randomUUID().toString(),
                         syncId = syncId,
-                        lookupKey = dto.lookupKey ?: stream.lookupKey.orEmpty(),
+                        lookupKey = dto.lookupKey,
                         accountName = accountName,
                         lastEventAt = stream.lastEventAt,
                         eventStream = stream,
                     ) // No new events - not stored
             }
 
-            stream.lookupKey = dto.lookupKey ?: stream.lookupKey
+            stream.lookupKey = dto.lookupKey
             stream.lastEventAt = now
             stream.lastClientUpdatedAt = dto.lastUpdatedAt
             stream.eventCount += newEvents.size
@@ -294,7 +294,7 @@ class ContactEventService(
         dto.syncId?.let { syncId ->
             streamRepository.findByAccountNameAndSyncId(accountName, syncId)?.let { return it }
         }
-        dto.lookupKey?.takeIf { it.isNotBlank() }?.let { lookupKey ->
+        dto.lookupKey.takeIf { it.isNotBlank() }?.let { lookupKey ->
             streamRepository.findByAccountNameAndLookupKey(accountName, lookupKey)?.let { return it }
         }
         return null
@@ -664,52 +664,8 @@ class ContactEventService(
         val savedLegacy = projectionRepository.save(legacyNode)
         val projectionId = savedLegacy.id ?: return projection.withLegacyProjectionId(null)
 
-        // Explicitly create relationships for related nodes (Spring Data Neo4j doesn't cascade save them automatically)
-        driver.session().use { session ->
-            // Save phone numbers and create HAS_PHONE relationships
-            projection.phoneNumbers.forEach { phone ->
-                val phoneNodeId = phone.id ?: return@forEach
-                session.run(
-                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:PhoneNumber {id: \$nId}) MERGE (p)-[:HAS_PHONE]->(n)",
-                    mapOf("pId" to projectionId, "nId" to phoneNodeId)
-                )
-            }
-
-            // Save email addresses and create HAS_EMAIL relationships
-            projection.emailAddresses.forEach { email ->
-                val emailNodeId = email.id ?: return@forEach
-                session.run(
-                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:Email {id: \$nId}) MERGE (p)-[:HAS_EMAIL]->(n)",
-                    mapOf("pId" to projectionId, "nId" to emailNodeId)
-                )
-            }
-
-            // Save postal addresses and create HAS_ADDRESS relationships
-            projection.postalAddresses.forEach { address ->
-                val addressNodeId = address.id ?: return@forEach
-                session.run(
-                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:PostalAddress {id: \$nId}) MERGE (p)-[:HAS_ADDRESS]->(n)",
-                    mapOf("pId" to projectionId, "nId" to addressNodeId)
-                )
-            }
-
-            // Save instant messengers and create HAS_IM relationships
-            projection.instantMessengers.forEach { im ->
-                val imNodeId = im.id ?: return@forEach
-                session.run(
-                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:InstantMessenger {id: \$nId}) MERGE (p)-[:HAS_IM]->(n)",
-                    mapOf("pId" to projectionId, "nId" to imNodeId)
-                )
-            }
-
-            // Save organization and create HAS_ORGANIZATION relationship
-            projection.organization?.id?.let { orgNodeId ->
-                session.run(
-                    "MATCH (p:ContactProjection {id: \$pId}) MATCH (n:Organization {id: \$nId}) MERGE (p)-[:HAS_ORGANIZATION]->(n)",
-                    mapOf("pId" to projectionId, "nId" to orgNodeId)
-                )
-            }
-        }
+        // NOTE: Phone/Email/Address/IM/Organization sub-nodes are now part of ContactProjection only (in-memory),
+        // never persisted as separate nodes. Legacy relationship creation is removed in Phase 18 cleanup.
 
         return projection.withLegacyProjectionId(projectionId)
     }

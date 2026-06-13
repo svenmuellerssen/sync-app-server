@@ -100,17 +100,7 @@ interface ContactProjectionRepository : Neo4jRepository<LegacyContactProjectionN
     @Query("""
         MATCH (p:ContactProjection {accountName: ${'$'}accountName, syncId: ${'$'}syncId})
         WHERE p.deletedAt IS NULL
-        OPTIONAL MATCH (p)-[:HAS_PHONE]->(phone:PhoneNumber)
-        OPTIONAL MATCH (p)-[:HAS_EMAIL]->(email:EmailNode)
-        OPTIONAL MATCH (p)-[:HAS_ADDRESS]->(address:PostalAddress)
-        OPTIONAL MATCH (p)-[:HAS_ORGANIZATION]->(org:Organization)
-        OPTIONAL MATCH (p)-[:HAS_IM]->(im:InstantMessenger)
-        RETURN p,
-               collect(DISTINCT phone) as phoneNumbers,
-               collect(DISTINCT email) as emailAddresses,
-               collect(DISTINCT address) as postalAddresses,
-               org as organization,
-               collect(DISTINCT im) as instantMessengers
+        RETURN p
         LIMIT 1
     """)
     fun findCurrentByAccountNameAndSyncId(accountName: String, syncId: String): LegacyContactProjectionNode?
@@ -118,17 +108,7 @@ interface ContactProjectionRepository : Neo4jRepository<LegacyContactProjectionN
     @Query("""
         MATCH (p:ContactProjection {accountName: ${'$'}accountName})
         WHERE p.deletedAt IS NULL
-        OPTIONAL MATCH (p)-[:HAS_PHONE]->(phone:PhoneNumber)
-        OPTIONAL MATCH (p)-[:HAS_EMAIL]->(email:EmailNode)
-        OPTIONAL MATCH (p)-[:HAS_ADDRESS]->(address:PostalAddress)
-        OPTIONAL MATCH (p)-[:HAS_ORGANIZATION]->(org:Organization)
-        OPTIONAL MATCH (p)-[:HAS_IM]->(im:InstantMessenger)
-        RETURN p,
-               collect(DISTINCT phone) as phoneNumbers,
-               collect(DISTINCT email) as emailAddresses,
-               collect(DISTINCT address) as postalAddresses,
-               org as organization,
-               collect(DISTINCT im) as instantMessengers
+        RETURN p
     """)
     fun findAllActiveByAccountName(accountName: String): List<LegacyContactProjectionNode>
 
@@ -140,17 +120,7 @@ interface ContactProjectionRepository : Neo4jRepository<LegacyContactProjectionN
     @Query("""
         MATCH (p:ContactProjection {accountName: ${'$'}accountName})
         WHERE p.syncId IN ${'$'}syncIds AND p.deletedAt IS NULL
-        OPTIONAL MATCH (p)-[:HAS_PHONE]->(phone:PhoneNumber)
-        OPTIONAL MATCH (p)-[:HAS_EMAIL]->(email:EmailNode)
-        OPTIONAL MATCH (p)-[:HAS_ADDRESS]->(address:PostalAddress)
-        OPTIONAL MATCH (p)-[:HAS_ORGANIZATION]->(org:Organization)
-        OPTIONAL MATCH (p)-[:HAS_IM]->(im:InstantMessenger)
-        RETURN p,
-               collect(DISTINCT phone) as phoneNumbers,
-               collect(DISTINCT email) as emailAddresses,
-               collect(DISTINCT address) as postalAddresses,
-               org as organization,
-               collect(DISTINCT im) as instantMessengers
+        RETURN p
     """)
     fun findAllBySyncIdIn(accountName: String, syncIds: List<String>): List<LegacyContactProjectionNode>
 
@@ -161,34 +131,14 @@ interface ContactProjectionRepository : Neo4jRepository<LegacyContactProjectionN
             MATCH (active:ContactProjection {accountName: ${'$'}accountName, syncId: p.syncId})
             WHERE active.deletedAt IS NULL
           }
-        OPTIONAL MATCH (p)-[:HAS_PHONE]->(phone:PhoneNumber)
-        OPTIONAL MATCH (p)-[:HAS_EMAIL]->(email:EmailNode)
-        OPTIONAL MATCH (p)-[:HAS_ADDRESS]->(address:PostalAddress)
-        OPTIONAL MATCH (p)-[:HAS_ORGANIZATION]->(org:Organization)
-        OPTIONAL MATCH (p)-[:HAS_IM]->(im:InstantMessenger)
-        RETURN p,
-               collect(DISTINCT phone) as phoneNumbers,
-               collect(DISTINCT email) as emailAddresses,
-               collect(DISTINCT address) as postalAddresses,
-               org as organization,
-               collect(DISTINCT im) as instantMessengers
+        RETURN p
     """)
     fun findAllTombstonedByAccountNameAndSyncIdIn(accountName: String, syncIds: List<String>): List<LegacyContactProjectionNode>
 
     @Query("""
         MATCH (p:ContactProjection {accountName: ${'$'}accountName})
         WHERE p.lookupKey IN ${'$'}lookupKeys AND p.deletedAt IS NULL
-        OPTIONAL MATCH (p)-[:HAS_PHONE]->(phone:PhoneNumber)
-        OPTIONAL MATCH (p)-[:HAS_EMAIL]->(email:EmailNode)
-        OPTIONAL MATCH (p)-[:HAS_ADDRESS]->(address:PostalAddress)
-        OPTIONAL MATCH (p)-[:HAS_ORGANIZATION]->(org:Organization)
-        OPTIONAL MATCH (p)-[:HAS_IM]->(im:InstantMessenger)
-        RETURN p,
-               collect(DISTINCT phone) as phoneNumbers,
-               collect(DISTINCT email) as emailAddresses,
-               collect(DISTINCT address) as postalAddresses,
-               org as organization,
-               collect(DISTINCT im) as instantMessengers
+        RETURN p
     """)
     fun findAllActiveByAccountNameAndLookupKeyIn(
         accountName: String,

@@ -20,10 +20,10 @@ interface BookingEventNeo4jRepository : Neo4jRepository<BookingEvent, String> {
     @Query("MATCH (e:BookingEvent {accountName: \$accountName}) RETURN e ORDER BY e.timestamp ASC")
     fun findByAccountName(accountName: String): List<BookingEvent>
 
-    @Query("MATCH (event:BookingEvent) WHERE event.accountName = \$accountName AND event.sharedCalendarId = \$sharedCalendarId RETURN event ORDER BY event.timestamp ASC")
+    @Query("MATCH (event:BookingEvent {accountName: \$accountName, sharedCalendarId: \$sharedCalendarId}) RETURN event ORDER BY event.timestamp ASC")
     fun findByAccountNameAndSharedCalendarId(accountName: String, sharedCalendarId: String): List<BookingEvent>
 
-    @Query("MATCH (event:BookingEvent) WHERE event.sharedCalendarId = \$sharedCalendarId RETURN event ORDER BY event.timestamp ASC")
+    @Query("MATCH (event:BookingEvent {sharedCalendarId: \$sharedCalendarId}) RETURN event ORDER BY event.timestamp ASC")
     fun findBySharedCalendarId(sharedCalendarId: String): List<BookingEvent>
 
     @Query("""
@@ -54,6 +54,18 @@ interface BookingEventNeo4jRepository : Neo4jRepository<BookingEvent, String> {
         endTime: Long,
         excludeBookingId: String
     ): List<BookingEvent>
+
+    @Query("""
+        MATCH (e:BookingEvent {eventId: ${'$'}eventId})
+        MATCH (c:ContactProjection {accountName: ${'$'}accountName, lookupKey: ${'$'}lookupKey})
+        WHERE c.deletedAt IS NULL
+        WITH e, c
+        ORDER BY c.projectedAt DESC
+        WITH e, head(collect(c)) AS latest
+        WHERE latest IS NOT NULL
+        MERGE (e)-[:HAS_CONTACT_PROJECTION]->(latest)
+    """)
+    fun linkInviteeEventToContactProjection(eventId: String, accountName: String, lookupKey: String)
 }
 
 /**

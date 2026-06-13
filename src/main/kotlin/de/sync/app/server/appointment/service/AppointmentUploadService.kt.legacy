@@ -1,0 +1,212 @@
+package de.sync.app.server.appointment.service
+
+import de.sync.app.server.AppointmentDtoRequest
+import de.sync.app.server.appointment.domain.AppointmentEvent
+import de.sync.app.server.appointment.domain.AppointmentEventRepository
+import de.sync.app.server.appointment.domain.AppointmentEventType
+import de.sync.app.server.graph.CalendarRepository
+import de.sync.app.server.graph.SharedCalendarRepository
+import de.sync.app.server.graph.CalendarNode
+import de.sync.app.server.SlotService
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * Orchestrator Service for appointment batch uploads.
+ * Handles complex logic: stale-check, content-hash dedup, calendar resolution,
+ * error collection, and cache invalidation.
+ *
+ * Delegates to AppointmentEventService for actual event emission.
+ */
+@Service
+class AppointmentUploadService(
+    private val appointmentEventService: AppointmentEventService,
+    private val appointmentEventRepository: AppointmentEventRepository,
+    private val calendarRepository: CalendarRepository,
+    private val sharedCalendarRepository: SharedCalendarRepository,
+    private val slotService: SlotService,
+) {
+    private val log = LoggerFactory.getLogger(AppointmentUploadService::class.java)
+
+    data class BatchUploadResult(
+        val stored: Int,
+        val skipped: Int,
+        val newCalendars: List<CalendarNode>,
+    )
+
+    /**
+     * Computes SHA-256 hash of appointment content for deduplication.
+     * Based on the hashAppointment logic from AppointmentsController.
+     */
+    private fun hashAppointment(dto: AppointmentDtoRequest): String {
+        val sb = StringBuilder()
+        fun append(value: Any?) { sb.append('|').append(value ?: "") }
+
+        append(dto.title)
+        append(dto.dtStart)
+        append(dto.dtEnd)
+        append(dto.allDay)
+        append(dto.rrule)
+        append(dto.locationName)
+        append(dto.timezone)
+
+        dto.attendees.sortedWith(compareBy({ it.email }, { it.displayName })).forEach { a ->
+            sb.append("|ATT:").append(a.email ?: "").append(':')
+                .append(a.displayName ?: "").append(':').append("REQUIRED").append(':').append("NEEDS_ACTION")
+        }
+        dto.reminders.sortedBy { it.minutesBeforeStart }.forEach { r ->
+            sb.append("|REM:").append(r.minutesBeforeStart).append(':').append(r.type)
+        }
+
+        return MessageDigest.getInstance("SHA-256")
+            .digest(sb.toString().toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Processes a batch of appointment DTOs for one account.
+     * Orchestrates: validation, dedup, calendar resolution, event emission, cache invalidation.
+     */
+    @Transactional
+    fun uploadBatch(dtos: List<AppointmentDtoRequest>, accountName: String): BatchUploadResult {
+        val now = System.currentTimeMillis()
+        val newCalendars = mutableMapOf<String, CalendarNode>()
+        var stored = 0
+        var skipped = 0
+
+        for (dto in dtos) {
+            try {
+                // Validation: startTime < endTime
+                if (dto.dtEnd != null && dto.dtStart >= dto.dtEnd) {
+                    log.debug("Skipping appointment syncId=${dto.syncId}: endTime must be > startTime")
+                    skipped++
+                    continue
+                }
+
+                // Shared calendar validation: if sharedCalendarId provided, must exist
+                if (!dto.sharedCalendarId.isNullOrEmpty()) {
+                    val sharedCalExists = sharedCalendarRepository.findByCalendarId(dto.sharedCalendarId) != null
+                    if (!sharedCalExists) {
+                        log.debug("Skipping appointment syncId=${dto.syncId}: shared calendar not found or no access")
+                        skipped++
+                        continue
+                    }
+                }
+
+                // Stale-check: if an appointment with this syncId already exists with newer or equal lastUpdatedAt, skip
+                val existingBySyncId = appointmentEventRepository.findBySyncId(dto.syncId)
+                if (existingBySyncId.isNotEmpty()) {
+                    val latestEvent = existingBySyncId.maxByOrNull { it.timestamp }
+                    if (latestEvent?.lastUpdatedAt != null && latestEvent.lastUpdatedAt!! >= dto.lastUpdatedAt) {
+                        log.debug("Skipping appointment syncId=${dto.syncId}: stale (lastUpdatedAt=${dto.lastUpdatedAt} <= stored=${latestEvent.lastUpdatedAt})")
+                        skipped++
+                        continue
+                    }
+                }
+
+                // Content-hash deduplication: compute hash and skip if identical content already stored
+                val contentHash = hashAppointment(dto)
+                val existingByHash = appointmentEventRepository.findByContentHash(contentHash)
+                if (existingByHash.isNotEmpty()) {
+                    // Content is identical to an already-stored event, skip
+                    log.debug("Skipping appointment syncId=${dto.syncId}: duplicate content (hash=$contentHash)")
+                    skipped++
+                    continue
+                }
+
+                // Create appointment with syncId, contentHash, and lastUpdatedAt for future dedup/stale-checks
+                val appointmentId = "apt-${System.nanoTime()}"
+                appointmentEventService.createAppointment(
+                    appointmentId = appointmentId,
+                    accountName = accountName,
+                    sharedCalendarId = dto.sharedCalendarId ?: "",
+                    title = dto.title,
+                    startTime = dto.dtStart,
+                    endTime = dto.dtEnd ?: dto.dtStart + 3600000,
+                    description = dto.description
+                )
+
+                // Store the appointment event with dedup/stale-check metadata
+                val appointmentEvent = AppointmentEvent(
+                    eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+                    appointmentId = appointmentId,
+                    syncId = dto.syncId,
+                    contentHash = contentHash,
+                    lastUpdatedAt = dto.lastUpdatedAt,
+                    title = dto.title,
+                    startTime = dto.dtStart,
+                    endTime = dto.dtEnd ?: dto.dtStart + 3600000,
+                    accountName = accountName,
+                    sharedCalendarId = dto.sharedCalendarId
+                )
+                appointmentEventRepository.save(appointmentEvent)
+
+                // Handle attendees if present
+                dto.attendees?.let { attendeeList ->
+                    if (attendeeList.isNotEmpty()) {
+                        val attendeeMap = attendeeList.mapNotNull { att ->
+                            att.email?.let { email -> email to (att.name ?: email) }
+                        }
+                        if (attendeeMap.isNotEmpty()) {
+                            appointmentEventService.addAttendees(
+                                appointmentId = appointmentId,
+                                accountName = accountName,
+                                sharedCalendarId = dto.sharedCalendarId ?: "",
+                                attendees = attendeeMap
+                            )
+                        }
+                    }
+                }
+
+                // Calendar resolution: find or create via natural key (name, accountName, calendarType)
+                val calendarName = dto.calendarName ?: "Default"
+                val calendar = calendarRepository.mergeByNaturalKey(
+                    name = calendarName,
+                    accountName = accountName,
+                    calendarType = "LOCAL",  // Personal calendar uploaded from device
+                    calendarId = UUID.randomUUID().toString(),
+                )
+                
+                // Track newly created calendars for response
+                if (calendar.calendarId != null) {
+                    newCalendars[calendar.calendarId!!] = calendar
+                }
+
+                stored++
+            } catch (e: IllegalArgumentException) {
+                log.debug("Skipping appointment syncId=${dto.syncId}: validation error: ${e.message}")
+                skipped++
+            } catch (e: IllegalStateException) {
+                log.debug("Skipping appointment syncId=${dto.syncId}: state error: ${e.message}")
+                skipped++
+            } catch (e: Exception) {
+                log.error("Failed to process appointment syncId=${dto.syncId}", e)
+                throw e
+            }
+        }
+
+        // Cache invalidation
+        slotService.invalidateAccount(accountName)
+
+        // Invalidate for shared calendar members (if any appointments reference shared calendars)
+        val touchedSharedCalIds = dtos.mapNotNull { it.sharedCalendarId }.toSet()
+        if (touchedSharedCalIds.isNotEmpty()) {
+            try {
+                val affectedAccounts = sharedCalendarRepository
+                    .findMemberUsernamesByCalendarIds(touchedSharedCalIds)
+                    .toSet()
+                    .minus(accountName)
+                for (username in affectedAccounts) {
+                    slotService.invalidateAccount(username)
+                }
+            } catch (e: Exception) {
+                log.warn("Failed to invalidate shared calendar member caches: ${e.message}")
+            }
+        }
+
+        return BatchUploadResult(stored = stored, skipped = skipped, newCalendars = newCalendars.values.toList())
+    }
+}

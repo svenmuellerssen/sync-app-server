@@ -1,0 +1,41 @@
+package de.sync.app.server
+
+import de.sync.app.server.booking.controller.BookingController
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.springframework.transaction.annotation.Transactional
+
+class ReadOnlyTransactionAnnotationTest {
+
+    @Test
+    fun `GET endpoints should be marked read only`() {
+        val methods = listOf(
+            BookingController::class.java.findMethod("getBookings"),
+            BookingController::class.java.findMethod("getBooking"),
+            BookingController::class.java.findMethod("getMessages"),
+            BookingController::class.java.findMethod("getInvitees"),
+            BookingController::class.java.findMethod("getAvailableSlots"),
+            AppointmentsController::class.java.findMethod("getAppointments"),
+            AppointmentsController::class.java.findMethod("getAppointmentCount"),
+            AppointmentsController::class.java.findMethod("getAppointmentHistory"),
+            ContactsController::class.java.findMethod("getContacts"),
+            ContactsController::class.java.findMethod("getContactCount"),
+            SharedCalendarController::class.java.findMethod("listSharedCalendars"),
+            SharedCalendarController::class.java.findMethod("getPersonalCalendars"),
+            SharedCalendarController::class.java.findMethod("getGoogleCalendars"),
+        )
+
+        methods.forEach { method ->
+            val transactional = method.getAnnotation(Transactional::class.java)
+            assertThat(transactional)
+                .describedAs("${method.declaringClass.simpleName}.${method.name} should be annotated with @Transactional")
+                .isNotNull()
+            assertThat(transactional.readOnly)
+                .describedAs("${method.declaringClass.simpleName}.${method.name} should be readOnly")
+                .isTrue()
+        }
+    }
+
+    private fun Class<*>.findMethod(name: String) =
+        declaredMethods.first { it.name == name }
+}

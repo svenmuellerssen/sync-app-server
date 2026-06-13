@@ -65,7 +65,7 @@ class AuthController(
     }
 
     fun getAccountNameFromToken(token: String): String? =
-        sessionRepository.findById(token).orElse(null)?.accountName
+        sessionRepository.findById(token).map { it.accountName }.orElse(null)
 
     private fun createSession(accountName: String): ResponseEntity<LoginResponse> {
         val token = UUID.randomUUID().toString()

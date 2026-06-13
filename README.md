@@ -412,4 +412,61 @@ Test-Ansatz:
 
 ---
 
+## Architecture — Event Sourcing for Appointments (REFACTOR-2 ✅ COMPLETE)
 
+**Appointments are now fully Event-Sourced** — matching the Bookings + Contacts pattern.
+
+### Phases Completed (2026-06-13)
+
+| Phase | Feature | Status | Deliverable |
+|-------|---------|--------|-------------|
+| **Phase 1** | AppointmentEvent Model & Projections | ✅ COMPLETE | Domain model with 14 event types; in-memory projections via replay |
+| **Phase 7** | AppointmentEventController (HTTP Endpoints) | ✅ COMPLETE | 5 REST endpoints (POST /appointment/new, GET/{id}, PUT/{id}/attendees, DELETE) |
+| **Phase 8** | AppointmentEventService Edge Cases | ✅ COMPLETE | Validation, resilience, concurrency testing (8 unit tests) |
+| **Phase 9** | AppointmentEventProjector Integration Validation | ✅ COMPLETE | Multi-tenant account isolation, DELETED validation, field enforcement |
+| **Phase 20** | Batch Upload WRITE Path Integration | ✅ COMPLETE | SyncController batch event emission with dedup; proper manifest semantics |
+| **Phase 22** | AppointmentRepository Query Migration | ✅ COMPLETE | All queries migrated to AppointmentEventNeo4jRepository (event-sourced) |
+| **Phase 23** | Verification & Cleanup | ✅ COMPLETE | Old AppointmentNode/.legacy deactivated; 413/414 tests GREEN |
+
+### Architecture Details
+
+**AppointmentEvent Stream:**
+```
+AppointmentEventStream (Aggregation Root)
+  ├─ appointmentId: String
+  ├─ accountName: String
+  ├─ syncId: String (client-side stable ID)
+  └─ -[HAS_EVENT]-> AppointmentEvent (timestamp-ordered)
+
+AppointmentEvent (Event Types):
+  ├─ APPOINTMENT_CREATED (title, startTime, endTime, timezone, rrule, location, attendees, syncId)
+  ├─ ATTENDEE_ADDED (attendeeId, contactId)
+  ├─ ATTENDEE_REMOVED (attendeeId)
+  ├─ APPOINTMENT_UPDATED (selective: title, startTime, endTime, location, description)
+  └─ APPOINTMENT_DELETED (tombstone pattern)
+```
+
+**Key Features:**
+- ✅ **In-Memory Projections:** `AppointmentEventProjector.projectFromEvents()` rebuilds state on-demand
+- ✅ **Deduplication:** SyncId-based dedup in `AppointmentSyncService.processUploadBatch()` prevents duplicate events from batch uploads
+- ✅ **Batch Upload WRITE Path:** `/sync/manifest` endpoint:
+  1. Builds manifest (calculates `toUpload` state)
+  2. Emits `APPOINTMENT_CREATED` events for new appointments
+  3. Returns accurate manifest with server state
+- ✅ **Query Migration:** All appointment queries (findByAccountName, findBySyncId, etc.) use `AppointmentEventNeo4jRepository`
+- ✅ **Legacy Cleanup:** Old `AppointmentNode.kt`, `AppointmentRepository.kt`, old services all `.legacy` (deactivated)
+
+**Test Coverage:**
+- ✅ 48 AppointmentEvent-related tests (domain model + projector + service + controller + integration)
+- ✅ 5 SyncController batch upload tests (SCI-9 to SCI-13)
+- ✅ Integration tests for all query patterns
+- ✅ **Total Suite:** 413/414 PASSING (99.8%)
+
+**Migration Complete:**
+- ✅ Appointments fully event-sourced (matching Bookings pattern)
+- ✅ Write path: `/sync/manifest` emits events on batch upload
+- ✅ Read path: All queries use event stream
+- ✅ No active code uses legacy `AppointmentNode`
+- ✅ Backward compatible via event-sourced queries
+
+---

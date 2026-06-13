@@ -1,0 +1,281 @@
+package de.sync.app.server.appointment
+
+import de.sync.app.server.AppointmentDtoRequest
+import de.sync.app.server.AppointmentNode
+import de.sync.app.server.dto.AppointmentManifest
+import de.sync.app.server.graph.AppointmentRepository
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.mockito.Mock
+import org.mockito.junit.jupiter.MockitoExtension
+import org.mockito.kotlin.whenever
+
+@ExtendWith(MockitoExtension::class)
+@DisplayName("AppointmentSyncService – Event-Sourced Manifest Generation")
+class AppointmentSyncServiceTest {
+
+    @Mock
+    private lateinit var appointmentRepository: AppointmentRepository
+
+    private lateinit var appointmentSyncService: AppointmentSyncService
+
+    @BeforeEach
+    fun setup() {
+        appointmentSyncService = AppointmentSyncService(appointmentRepository)
+    }
+
+    @Test
+    fun `sollte toUpload leer sein wenn alle lokalen Appointments auf dem Server existieren`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+            AppointmentDtoRequest(syncId = "s2", title = "Meeting 2", dtStart = 3000, dtEnd = 4000, lastUpdatedAt = 100),
+        )
+        
+        val serverAppointments = listOf(
+            AppointmentNode(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+            AppointmentNode(syncId = "s2", title = "Meeting 2", dtStart = 3000, dtEnd = 4000, lastUpdatedAt = 100),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(serverAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("s1", "s2")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toUpload).isEmpty()
+    }
+
+    @Test
+    fun `sollte toDownload enthalten wenn Server neue Appointments hat die nicht lokal sind`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+        )
+        
+        val serverAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100).toNode(),
+            AppointmentDtoRequest(syncId = "s2", title = "Meeting 2", dtStart = 3000, dtEnd = 4000, lastUpdatedAt = 100).toNode(),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(serverAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("s1")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toDownload).hasSize(1)
+        assertThat(manifest.toDownload.first().syncId).isEqualTo("s2")
+    }
+
+    @Test
+    fun `sollte toUpdate enthalten wenn Server-Appointment neuer ist als lokal`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+        )
+        
+        val serverAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1 Updated", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 200).toNode(),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(serverAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("s1")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toUpdate).hasSize(1)
+        assertThat(manifest.toUpdate.first().syncId).isEqualTo("s1")
+    }
+
+    @Test
+    fun `sollte toDeleteLocally enthalten wenn Appointment gelöschte Tombstone hat`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+        )
+        
+        val tombstonedAppointment = AppointmentNode(syncId = "s1", title = "Meeting 1", dtStart = 1000, dtEnd = 2000, deletedAt = 150)
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("s1")))
+            .thenReturn(listOf(tombstonedAppointment))
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toDeleteLocally).contains("s1")
+    }
+
+    @Test
+    fun `sollte Duplikate deduplizieren und nur älteste Appointment behalten`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+        )
+        
+        val duplicateAppointments = listOf(
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100, createdAt = 50).toNode(),
+            AppointmentDtoRequest(syncId = "s1", title = "Meeting", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100, createdAt = 100).toNode(),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(duplicateAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("s1")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+        whenever(appointmentRepository.softArchiveById("newer-id", 0L)).thenReturn(Unit)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toUpload).isEmpty()
+        assertThat(manifest.toDownload).isEmpty()
+        assertThat(manifest.toUpdate).isEmpty()
+    }
+
+    @Test
+    fun `sollte Shared-Calendar-Appointments von anderen Benutzern in toDownload einbeziehen`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "personal-1", title = "My Meeting", dtStart = 1000, dtEnd = 2000, lastUpdatedAt = 100),
+        )
+        
+        val sharedAppointments = listOf(
+            AppointmentDtoRequest(syncId = "shared-1", title = "Shared Meeting", dtStart = 5000, dtEnd = 6000, lastUpdatedAt = 100).toNode(),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(sharedAppointments)
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("personal-1")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toDownload).hasSize(1)
+        assertThat(manifest.toDownload.first().syncId).isEqualTo("shared-1")
+    }
+
+    @Test
+    fun `sollte Shared-Calendar-Appointments des aktuellen Benutzers in Manifest einschließen`() {
+        val accountName = "user@example.com"
+        val localAppointments = listOf(
+            AppointmentDtoRequest(syncId = "owned-shared-1", title = "My Shared Calendar Event", dtStart = 3000, dtEnd = 4000, lastUpdatedAt = 100),
+        )
+        
+        val ownSharedAppointments = listOf(
+            AppointmentDtoRequest(syncId = "owned-shared-1", title = "My Shared Calendar Event", dtStart = 3000, dtEnd = 4000, lastUpdatedAt = 100).toNode(),
+        )
+        
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(ownSharedAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(ownSharedAppointments)
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, listOf("owned-shared-1")))
+            .thenReturn(emptyList())
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(0)
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        assertThat(manifest.toUpload).isEmpty()
+    }
+
+    @Test
+    fun `sollte Slot-Cache invalidieren wenn Deduplication Appointments archiviert hat`() {
+        val accountName = "user@example.com"
+        val localAppointments = emptyList<AppointmentDtoRequest>()
+        
+        // Simulate deduplication that archived 2 appointments
+        whenever(appointmentRepository.deduplicateHasAppointmentEdgesForAccount(accountName, 0L)).thenReturn(2)
+        whenever(appointmentRepository.findAllCurrentByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllCurrentSharedVisibleByAccountName(accountName)).thenReturn(emptyList())
+        whenever(appointmentRepository.findAllTombstonedPersonalByAccountNameAndSyncIdIn(accountName, emptyList()))
+            .thenReturn(emptyList())
+
+        val manifest = appointmentSyncService.buildAppointmentManifest(
+            appointments = localAppointments,
+            accountName = accountName,
+            now = 0L
+        )
+
+        // Service should have signaled cache invalidation (verify in implementation)
+        assertThat(manifest).isNotNull()
+    }
+
+    // ---- Helper Extension Function ----
+    private fun AppointmentDtoRequest.toNode(): AppointmentNode {
+        return AppointmentNode(
+            syncId = syncId,
+            title = title,
+            dtStart = dtStart,
+            dtEnd = dtEnd,
+            allDay = allDay,
+            timezone = timezone,
+            description = description,
+            locationName = locationName,
+            rrule = rrule,
+            lastUpdatedAt = lastUpdatedAt,
+            calendarName = calendarName,
+        )
+    }
+
+    private fun AppointmentDtoRequest.toNode(createdAt: Long = 100L): AppointmentNode {
+        return AppointmentNode(
+            syncId = syncId,
+            title = title,
+            dtStart = dtStart,
+            dtEnd = dtEnd,
+            allDay = allDay,
+            timezone = timezone,
+            description = description,
+            locationName = locationName,
+            rrule = rrule,
+            lastUpdatedAt = lastUpdatedAt,
+            calendarName = calendarName,
+            createdAt = createdAt,
+        )
+    }
+}

@@ -174,11 +174,14 @@ data class LegacyContactProjectionNode(
     val phoneticMiddleName: String? = null,
     val phoneticFamilyName: String? = null,
     val notes: String? = null,
-    @Relationship(type = "HAS_PHONE", direction = Relationship.Direction.OUTGOING) val phoneNumbers: MutableList<PhoneNumberNode> = mutableListOf(),
-    @Relationship(type = "HAS_EMAIL", direction = Relationship.Direction.OUTGOING) val emailAddresses: MutableList<EmailNode> = mutableListOf(),
-    @Relationship(type = "HAS_ADDRESS", direction = Relationship.Direction.OUTGOING) val postalAddresses: MutableList<PostalAddressNode> = mutableListOf(),
-    @Relationship(type = "HAS_ORGANIZATION", direction = Relationship.Direction.OUTGOING) val organization: OrganizationNode? = null,
-    @Relationship(type = "HAS_IM", direction = Relationship.Direction.OUTGOING) val instantMessengers: MutableList<InstantMessengerNode> = mutableListOf(),
+    // NOTE: Phone/Email/Address/IM/Organization are now in-memory only (part of ContactProjection event sourcing).
+    // Marked @Transient because they are NOT @Node entities and cannot be persisted as relationships.
+    // Initialized to empty collections to prevent Spring Data Neo4j from trying to persist them.
+    @Transient val phoneNumbers: MutableList<PhoneNumberNode> = mutableListOf(),
+    @Transient val emailAddresses: MutableList<EmailNode> = mutableListOf(),
+    @Transient val postalAddresses: MutableList<PostalAddressNode> = mutableListOf(),
+    @Transient val organization: OrganizationNode? = null,
+    @Transient val instantMessengers: MutableList<InstantMessengerNode> = mutableListOf(),
 )
 
 fun LegacyContactProjectionNode.toInMemoryProjection() = ContactProjection(
@@ -200,11 +203,7 @@ fun LegacyContactProjectionNode.toInMemoryProjection() = ContactProjection(
     phoneticMiddleName = phoneticMiddleName,
     phoneticFamilyName = phoneticFamilyName,
     notes = notes,
-    phoneNumbers = phoneNumbers.toMutableList(),
-    emailAddresses = emailAddresses.toMutableList(),
-    postalAddresses = postalAddresses.toMutableList(),
-    organization = organization,
-    instantMessengers = instantMessengers.toMutableList(),
+    // @Transient fields from legacy node are empty, so use defaults in ContactProjection
 )
 
 fun ContactProjection.toLegacyNode() = LegacyContactProjectionNode(
@@ -226,9 +225,48 @@ fun ContactProjection.toLegacyNode() = LegacyContactProjectionNode(
     phoneticMiddleName = phoneticMiddleName,
     phoneticFamilyName = phoneticFamilyName,
     notes = notes,
-    phoneNumbers = phoneNumbers.toMutableList(),
-    emailAddresses = emailAddresses.toMutableList(),
-    postalAddresses = postalAddresses.toMutableList(),
-    organization = organization,
-    instantMessengers = instantMessengers.toMutableList(),
+    // @Transient fields left at defaults (empty collections/null)
+)
+
+/**
+ * Data holding classes for event sourcing (never persisted to DB).
+ * Used in ContactProjection and ContactEventProjector for state reconstruction.
+ */
+data class PhoneNumberNode(
+    val id: Long? = null,
+    val number: String,
+    val type: Int = 0,
+    val label: String? = null,
+)
+
+data class EmailNode(
+    val id: Long? = null,
+    val address: String,
+    val type: Int = 0,
+    val label: String? = null,
+)
+
+data class PostalAddressNode(
+    val id: Long? = null,
+    val street: String? = null,
+    val city: String? = null,
+    val region: String? = null,
+    val postCode: String? = null,
+    val country: String? = null,
+    val type: Int = 0,
+    val label: String? = null,
+)
+
+data class OrganizationNode(
+    val id: Long? = null,
+    val company: String? = null,
+    val title: String? = null,
+    val department: String? = null,
+)
+
+data class InstantMessengerNode(
+    val id: Long? = null,
+    val handle: String,
+    val protocol: Int = 0,
+    val customProtocol: String? = null,
 )

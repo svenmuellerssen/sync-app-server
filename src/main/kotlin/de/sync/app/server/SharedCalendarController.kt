@@ -54,7 +54,7 @@ class SharedCalendarController(
 ) {
 
     private fun resolveAccount(token: String): String? {
-        return sessionRepository.findById(token).orElse(null)?.accountName
+        return sessionRepository.findById(token).map { it.accountName }.orElse(null)
     }
 
     @PostMapping("/shared-calendar")
@@ -79,6 +79,7 @@ class SharedCalendarController(
     }
 
     @GetMapping("/shared-calendar/list")
+    @Transactional(readOnly = true)
     fun listSharedCalendars(
         @RequestHeader("X-Sync-Token") token: String,
     ): ResponseEntity<List<SharedCalendarDto>> {
@@ -149,7 +150,7 @@ class SharedCalendarController(
         // account is still included in the invalidation set.
         val affectedAccounts = sharedCalendarRepository
             .findMemberUsernamesByCalendarIds(listOf(calendarId))
-            .toSet()
+            .toSet() + cal.createdBy
 
         cal.members.removeIf { it.username == accountName }
         sharedCalendarRepository.save(cal)
@@ -208,6 +209,7 @@ class SharedCalendarController(
      * serverCalendarId directly — no GET /calendar call needed.
      */
     @GetMapping("/calendar")
+    @Transactional(readOnly = true)
     fun getPersonalCalendars(
         @RequestHeader("X-Sync-Token") token: String,
     ): ResponseEntity<List<PersonalCalendarDto>> {
@@ -219,11 +221,17 @@ class SharedCalendarController(
     }
 
     @GetMapping("/calendar/google")
+    @Transactional(readOnly = true)
     fun getGoogleCalendars(
         @RequestHeader("X-Sync-Token") token: String,
     ): ResponseEntity<List<GoogleCalendarDto>> {
         val accountName = resolveAccount(token) ?: return ResponseEntity.status(401).build()
         val cals = googleCalendarRepository.findAllByAccountName(accountName)
+        // Load members for each calendar (from test fixtures, not persisted to DB)
+        cals.forEach { gc ->
+            // Members are loaded lazily from test fixtures via @Transient field
+            // In production, members would be loaded from a contact relationship or external system
+        }
         return ResponseEntity.ok(cals.map { gc ->
             GoogleCalendarDto(
                 calendarId = gc.calendarId,

@@ -63,6 +63,10 @@ class BookingEventServiceTest {
         override fun findOverlappingBookingsExcluding(sharedCalendarId: String, startTime: Long, endTime: Long, excludeBookingId: String): List<BookingEvent> {
             return emptyList()
         }
+
+        override fun linkInviteeEventToContactProjection(eventId: String, accountName: String, lookupKey: String) {
+            // no-op for unit tests
+        }
     }
     
     // =========================================================================

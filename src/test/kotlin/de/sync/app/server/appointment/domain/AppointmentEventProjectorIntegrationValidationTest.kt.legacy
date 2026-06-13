@@ -1,0 +1,165 @@
+package de.sync.app.server.appointment.domain
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.mockito.junit.jupiter.MockitoExtension
+
+/**
+ * Integration tests for AppointmentEventProjector.
+ * Tests event-sourced appointment projection with database persistence validation.
+ *
+ * Focus areas:
+ * - Multi-tenant account isolation
+ * - Event stream validation (e.g., APPOINTMENT_DELETED without CREATED)
+ * - Required field enforcement at event emission time
+ *
+ * Uses in-memory event lists (component test pattern, no @Testcontainers needed initially).
+ */
+@ExtendWith(MockitoExtension::class)
+@DisplayName("Appointment Event Projector: Integration Validation Tests")
+class AppointmentEventProjectorIntegrationValidationTest {
+
+    private lateinit var projector: AppointmentEventProjector
+    private lateinit var objectMapper: ObjectMapper
+
+    @BeforeEach
+    fun setup() {
+        objectMapper = ObjectMapper().registerKotlinModule()
+        projector = AppointmentEventProjector(objectMapper)
+    }
+
+    @Test
+    @DisplayName("APPI-1: sollte Events nur für gleiche (accountName, appointmentId) laden wenn aus DB")
+    fun shouldLoadOnlyEventsForMatchingAccountAndAppointmentId() {
+        val accountName1 = "user1@example.com"
+        val appointmentId = "apt-123"
+
+        // Create event for account1
+        val event1 = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Meeting for User1",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = accountName1,
+            sharedCalendarId = "cal-1"
+        )
+
+        // Filter events for account1 only (simulating repository behavior)
+        val eventsForAccount1 = listOf(event1)
+
+        // Project should only use account1 events
+        val projection = projector.projectFromEvents(eventsForAccount1)
+
+        // Should find exactly 1 appointment for account1
+        assertThat(projection).isNotNull()
+        assertThat(projection?.title).isEqualTo("Meeting for User1")
+        assertThat(projection?.accountName).isEqualTo(accountName1)
+    }
+
+    @Test
+    @DisplayName("APPI-2: sollte null zurückgeben wenn accountName unterschiedlich ist trotz gleicher appointmentId")
+    fun shouldReturnNullWhenProjectingWithDifferentAccountName() {
+        val appointmentId = "apt-456"
+
+        // Try to project with different accountName filter
+        // In reality, repository would only return events for account2 (empty list)
+        val eventsForAccount2 = emptyList<AppointmentEvent>()
+
+        // Projection should be null (no events)
+        val projection = projector.projectFromEvents(eventsForAccount2)
+        assertThat(projection).isNull()
+    }
+
+    @Test
+    @DisplayName("APPI-3: sollte IllegalArgumentException werfen wenn APPOINTMENT_DELETED ohne vorheriges APPOINTMENT_CREATED Event vorhanden ist")
+    fun shouldThrowExceptionWhenDeletingNonExistentAppointment() {
+        val accountName = "user@example.com"
+        val appointmentId = "apt-789"
+
+        // Only APPOINTMENT_DELETED event, no APPOINTMENT_CREATED
+        val deleteEvent = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_DELETED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            accountName = accountName,
+            sharedCalendarId = "cal-1"
+        )
+
+        // Projector should throw when DELETED without prior CREATED
+        assertThatThrownBy {
+            projector.projectFromEvents(listOf(deleteEvent))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("APPOINTMENT_DELETED requires prior APPOINTMENT_CREATED")
+    }
+
+    @Test
+    @DisplayName("APPI-4: sollte alle erforderlichen Felder (title, startTime, endTime) bei APPOINTMENT_CREATED erzwingen und Exception werfen wenn Felder fehlen")
+    fun shouldThrowExceptionWhenRequiredFieldsMissingOnAppointmentCreated() {
+        val accountName = "user@example.com"
+        val appointmentId = "apt-999"
+
+        // Attempt 1: Missing title
+        val eventMissingTitle = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = null,  // MISSING
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = accountName,
+            sharedCalendarId = "cal-1"
+        )
+
+        assertThatThrownBy {
+            projector.projectFromEvents(listOf(eventMissingTitle))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("title")
+
+        // Attempt 2: Missing startTime
+        val eventMissingStartTime = AppointmentEvent(
+            eventId = "evt-2",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Meeting",
+            startTime = null,  // MISSING
+            endTime = 2000L,
+            accountName = accountName,
+            sharedCalendarId = "cal-1"
+        )
+
+        assertThatThrownBy {
+            projector.projectFromEvents(listOf(eventMissingStartTime))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("startTime")
+
+        // Attempt 3: Missing endTime
+        val eventMissingEndTime = AppointmentEvent(
+            eventId = "evt-3",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Meeting",
+            startTime = 1000L,
+            endTime = null,  // MISSING
+            accountName = accountName,
+            sharedCalendarId = "cal-1"
+        )
+
+        assertThatThrownBy {
+            projector.projectFromEvents(listOf(eventMissingEndTime))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("endTime")
+    }
+}

@@ -1,12 +1,12 @@
 package de.sync.app.server
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import de.sync.app.server.ContactDtoRequest
 import de.sync.app.server.cache.SessionEntity
 import de.sync.app.server.cache.SessionRepository
-import de.sync.app.server.graph.ContactNode
-import de.sync.app.server.graph.ContactEventStreamRepository
+import de.sync.app.server.graph.ContactEventService
 import de.sync.app.server.graph.ContactProjectionRepository
-import de.sync.app.server.graph.ContactRepository
+import de.sync.app.server.graph.ContactEventStreamRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -33,7 +33,7 @@ class ContactsHistoryIntegrationTest {
 
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var objectMapper: ObjectMapper
-    @Autowired private lateinit var contactRepository: ContactRepository
+    @Autowired private lateinit var contactEventService: ContactEventService
     @Autowired private lateinit var projectionRepository: ContactProjectionRepository
     @Autowired private lateinit var streamRepository: ContactEventStreamRepository
     @Autowired private lateinit var sessionRepository: SessionRepository
@@ -97,30 +97,33 @@ class ContactsHistoryIntegrationTest {
 
     @Test
     fun `should return only requesting account contacts when loading by syncId list`() {
-        contactRepository.save(
-            ContactNode(
+        // Create contact for TEST_ACCOUNT (Alice)
+        contactEventService.upsertContact(
+            ContactDtoRequest(
                 syncId = "shared-sync",
                 lookupKey = "lk-alice",
-                accountName = TEST_ACCOUNT,
-                lastUpdatedAt = 100L,
-                createdAt = 100L,
                 displayName = "Alice",
-            )
-        )
-        contactRepository.save(
-            ContactNode(
-                syncId = "shared-sync",
-                lookupKey = "lk-bob",
-                accountName = "bob",
-                lastUpdatedAt = 200L,
-                createdAt = 200L,
-                displayName = "Bob",
-            )
+                lastUpdatedAt = 100L
+            ),
+            accountName = TEST_ACCOUNT
         )
 
-        val result = contactRepository.findAllBySyncIdIn(TEST_ACCOUNT, listOf("shared-sync"))
+        // Create contact for "bob" account (Bob)
+        contactEventService.upsertContact(
+            ContactDtoRequest(
+                syncId = "shared-sync",
+                lookupKey = "lk-bob",
+                displayName = "Bob",
+                lastUpdatedAt = 200L
+            ),
+            accountName = "bob"
+        )
+
+        // Query only TEST_ACCOUNT contacts
+        val result = projectionRepository.findAllActiveByAccountName(TEST_ACCOUNT)
         assertThat(result).hasSize(1)
         assertThat(result.single().accountName).isEqualTo(TEST_ACCOUNT)
+        assertThat(result.single().displayName).isEqualTo("Alice")
     }
 
     companion object {

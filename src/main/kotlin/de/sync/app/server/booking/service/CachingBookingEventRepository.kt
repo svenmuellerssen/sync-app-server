@@ -48,4 +48,8 @@ class CachingBookingEventRepository(
     override fun findOverlappingBookingsExcluding(sharedCalendarId: String, startTime: Long, endTime: Long, excludeBookingId: String): List<BookingEvent> {
         return neo4jRepository.findOverlappingBookingsExcluding(sharedCalendarId, startTime, endTime, excludeBookingId)
     }
+
+    override fun linkInviteeEventToContactProjection(eventId: String, accountName: String, lookupKey: String) {
+        neo4jRepository.linkInviteeEventToContactProjection(eventId, accountName, lookupKey)
+    }
 }

@@ -13,7 +13,7 @@ data class Booking(
     val locationName: String? = null,
     val isDeleted: Boolean = false,
     val messages: List<BookingMessage> = emptyList(),
-    val invitees: List<BookingInvitee> = emptyList(),
+    val attendees: List<BookingAttendee> = emptyList(),
 )
 
 data class BookingMessage(
@@ -24,8 +24,8 @@ data class BookingMessage(
     val editedAt: Long? = null,
 )
 
-data class BookingInvitee(
-    val inviteeId: String,
+data class BookingAttendee(
+    val attendeeId: String,
     val contactId: String?,
     val displayName: String,
 )
@@ -106,19 +106,37 @@ class BookingEventProjector {
                 }
                 "INVITEE_CREATED" -> {
                     if (booking != null) {
-                        val invitee = BookingInvitee(
-                            inviteeId = event.payload["inviteeId"] as String,
+                        val attendee = BookingAttendee(
+                            attendeeId = event.payload["inviteeId"] as String,
                             contactId = event.payload["contactId"] as? String,
                             displayName = event.payload["displayName"] as String,
                         )
-                        booking = booking.copy(invitees = booking.invitees + invitee)
+                        booking = booking.copy(attendees = booking.attendees + attendee)
                     }
                 }
                 "INVITEE_REMOVED" -> {
                     if (booking != null) {
-                        val inviteeId = event.payload["inviteeId"] as String
+                        val attendeeId = event.payload["inviteeId"] as String
                         booking = booking.copy(
-                            invitees = booking.invitees.filter { it.inviteeId != inviteeId }
+                            attendees = booking.attendees.filter { it.attendeeId != attendeeId }
+                        )
+                    }
+                }
+                "ATTENDEE_CREATED" -> {
+                    if (booking != null) {
+                        val attendee = BookingAttendee(
+                            attendeeId = event.attendeeId ?: event.payload["attendeeId"] as String,
+                            contactId = event.contactId ?: event.payload["contactId"] as? String,
+                            displayName = event.displayName ?: event.payload["displayName"] as String,
+                        )
+                        booking = booking.copy(attendees = booking.attendees + attendee)
+                    }
+                }
+                "ATTENDEE_REMOVED" -> {
+                    if (booking != null) {
+                        val attendeeId = event.attendeeId ?: event.payload["attendeeId"] as String
+                        booking = booking.copy(
+                            attendees = booking.attendees.filter { it.attendeeId != attendeeId }
                         )
                     }
                 }

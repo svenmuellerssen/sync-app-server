@@ -35,6 +35,19 @@ interface AppointmentRepository : Neo4jRepository<AppointmentNode, Long> {
     fun findAllCurrentSharedByAccountName(accountName: String): List<AppointmentNode>
 
     /**
+     * Returns all current appointments from shared calendars the account can access,
+     * excluding appointments uploaded by the account itself.
+     */
+    @Query("""
+        MATCH (:Account {username: ${'$'}accountName})-[:OWNS_CALENDAR|MEMBER_OF]->(:SharedCalendar)-[:HAS_APPOINTMENT]->(a:Appointment)
+        WHERE a.deletedAt IS NULL
+          AND a.accountName <> ${'$'}accountName
+        RETURN DISTINCT a
+        ORDER BY a.dtStart ASC
+    """)
+    fun findAllCurrentSharedVisibleByAccountName(accountName: String): List<AppointmentNode>
+
+    /**
      * Returns the current (active, not soft-archived) version of an appointment, scoped to an account.
      * Use [findCurrentOrArchivedBySyncId] in processSingle to also find archived nodes for un-delete.
      *

@@ -15,4 +15,5 @@ interface BookingEventRepository {
     fun findBySharedCalendarId(sharedCalendarId: String): List<BookingEvent>
     fun findOverlappingBookings(sharedCalendarId: String, startTime: Long, endTime: Long): List<BookingEvent>
     fun findOverlappingBookingsExcluding(sharedCalendarId: String, startTime: Long, endTime: Long, excludeBookingId: String): List<BookingEvent>
+    fun linkInviteeEventToContactProjection(eventId: String, accountName: String, lookupKey: String)
 }

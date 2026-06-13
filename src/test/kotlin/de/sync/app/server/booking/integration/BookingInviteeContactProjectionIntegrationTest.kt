@@ -6,6 +6,7 @@ import de.sync.app.server.booking.domain.BookingEventNeo4jRepository
 import de.sync.app.server.booking.domain.BookingEventType
 import de.sync.app.server.cache.SessionEntity
 import de.sync.app.server.cache.SessionRepository
+import de.sync.app.server.graph.ContactEventService
 import de.sync.app.server.graph.AccountNode
 import de.sync.app.server.graph.AccountRepository
 import de.sync.app.server.graph.ContactCreatedEvent
@@ -33,13 +34,14 @@ import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.Neo4jContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.neo4j.driver.Driver
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@DisplayName("MIG-1: Booking Invitee ContactProjection Resolution - displayName from Client + ContactId Resolution")
+@DisplayName("MIG-1: Booking Attendee ContactProjection Resolution - displayName from Client + ContactId Resolution")
 class BookingInviteeContactProjectionIntegrationTest {
 
     @Autowired private lateinit var mockMvc: MockMvc
@@ -50,6 +52,8 @@ class BookingInviteeContactProjectionIntegrationTest {
     @Autowired private lateinit var contactEventStreamRepository: ContactEventStreamRepository
     @Autowired private lateinit var contactEventRepository: ContactEventRepository
     @Autowired private lateinit var contactProjectionRepository: ContactProjectionRepository
+    @Autowired private lateinit var contactEventService: ContactEventService
+    @Autowired private lateinit var driver: Driver
     @Autowired private lateinit var objectMapper: ObjectMapper
 
     companion object {
@@ -159,16 +163,16 @@ class BookingInviteeContactProjectionIntegrationTest {
     fun shouldUseClientDisplayNameWhenContactIdHasProjection() {
         // Act: Add invitee with CLIENT-provided displayName + contactId that HAS a projection
         mockMvc.perform(
-            post("/booking/$BOOKING_ID/invitees")
+            post("/booking/$BOOKING_ID/attendees")
                 .header("X-Sync-Token", TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"invitees":[{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"$CLIENT_PROVIDED_DISPLAY_NAME"}]}""")
+                .content("""{"attendees":[{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"$CLIENT_PROVIDED_DISPLAY_NAME"}]}""")
         )
             .andExpect(status().isOk)
 
-        // Assert: INVITEE_CREATED event uses CLIENT displayName (NOT from ContactProjection)
+        // Assert: ATTENDEE_CREATED event uses CLIENT displayName (NOT from ContactProjection)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.INVITEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
             it.contactId == CONTACT_ID_WITH_PROJECTION
         }
         assertEquals(1, events.size)
@@ -184,16 +188,16 @@ class BookingInviteeContactProjectionIntegrationTest {
 
         // Act: Add invitee with CLIENT-provided displayName + contactId that has NO projection
         mockMvc.perform(
-            post("/booking/$BOOKING_ID/invitees")
+            post("/booking/$BOOKING_ID/attendees")
                 .header("X-Sync-Token", TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"invitees":[{"contactId":"$CONTACT_ID_WITHOUT_PROJECTION","displayName":"$CLIENT_PROVIDED_DISPLAY_NAME"}]}""")
+                .content("""{"attendees":[{"contactId":"$CONTACT_ID_WITHOUT_PROJECTION","displayName":"$CLIENT_PROVIDED_DISPLAY_NAME"}]}""")
         )
             .andExpect(status().isOk)
 
-        // Assert: INVITEE_CREATED event uses CLIENT displayName (no projection available, but that's OK)
+        // Assert: ATTENDEE_CREATED event uses CLIENT displayName (no projection available, but that's OK)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.INVITEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
             it.contactId == CONTACT_ID_WITHOUT_PROJECTION
         }
         assertEquals(1, events.size)
@@ -205,16 +209,16 @@ class BookingInviteeContactProjectionIntegrationTest {
     fun shouldCreateContactIdLinkEvenWhenNoProjectionExists() {
         // Act: Add invitee with contactId that has NO projection (but contact was in client)
         mockMvc.perform(
-            post("/booking/$BOOKING_ID/invitees")
+            post("/booking/$BOOKING_ID/attendees")
                 .header("X-Sync-Token", TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"invitees":[{"contactId":"$CONTACT_ID_WITHOUT_PROJECTION","displayName":"External Contact"}]}""")
+                .content("""{"attendees":[{"contactId":"$CONTACT_ID_WITHOUT_PROJECTION","displayName":"External Contact"}]}""")
         )
             .andExpect(status().isOk)
 
-        // Assert: Invitee event was created with contactId preserved (for later resolution if contact is synced)
+        // Assert: Attendee event was created with contactId preserved (for later resolution if contact is synced)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.INVITEE_CREATED.toString()
+            it.eventType == BookingEventType.ATTENDEE_CREATED.toString()
         }
         assertEquals(1, events.size)
         assertEquals(CONTACT_ID_WITHOUT_PROJECTION, events[0].contactId)
@@ -226,18 +230,62 @@ class BookingInviteeContactProjectionIntegrationTest {
     fun shouldFilterDuplicateContactIds() {
         // Act: Add two invitees with same contactId
         mockMvc.perform(
-            post("/booking/$BOOKING_ID/invitees")
+            post("/booking/$BOOKING_ID/attendees")
                 .header("X-Sync-Token", TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"invitees":[{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"Alice"},{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"Alice"}]}""")
+                .content("""{"attendees":[{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"Alice"},{"contactId":"$CONTACT_ID_WITH_PROJECTION","displayName":"Alice"}]}""")
         )
             .andExpect(status().isOk)
 
         // Assert: Only one invitee event was created (duplicate filtered)
         val events = bookingEventRepository.findAll().filter {
-            it.eventType == BookingEventType.INVITEE_CREATED.toString() &&
+            it.eventType == BookingEventType.ATTENDEE_CREATED.toString() &&
             it.contactId == CONTACT_ID_WITH_PROJECTION
         }
         assertEquals(1, events.size)
+    }
+
+    @Test
+    @DisplayName("REQ-1 should link invitees with lookupKey to ContactProjection")
+    fun shouldLinkInviteeToContactProjectionWhenLookupKeyMatches() {
+        val lookupKey = "req1-booking-lk"
+        contactEventService.upsertContact(
+            dto = de.sync.app.server.ContactDtoRequest(
+                syncId = "req1-booking-contact",
+                lookupKey = lookupKey,
+                lastUpdatedAt = System.currentTimeMillis(),
+                displayName = "Req1 Booking Contact",
+                emailAddresses = emptyList(),
+                phoneNumbers = emptyList(),
+                postalAddresses = emptyList(),
+                instantMessengers = emptyList(),
+                organization = null,
+            ),
+            accountName = ACCOUNT_NAME,
+        )
+
+        mockMvc.perform(
+            post("/booking/$BOOKING_ID/attendees")
+                .header("X-Sync-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"attendees":[{"contactId":"$lookupKey","displayName":"Req1 Booking Contact"}]}""")
+        )
+            .andExpect(status().isOk)
+
+        val linkedCount = driver.session().use { session ->
+            session.run(
+                """
+                MATCH (:BookingEvent {bookingId: ${'$'}bookingId, eventType: 'ATTENDEE_CREATED', contactId: ${'$'}lookupKey})-[:HAS_CONTACT_PROJECTION]->(c:ContactProjection {accountName: ${'$'}accountName, lookupKey: ${'$'}lookupKey})
+                RETURN count(c) AS cnt
+                """.trimIndent(),
+                mapOf(
+                    "bookingId" to BOOKING_ID,
+                    "lookupKey" to lookupKey,
+                    "accountName" to ACCOUNT_NAME,
+                ),
+            ).single()["cnt"].asLong()
+        }
+
+        assertEquals(1L, linkedCount)
     }
 }

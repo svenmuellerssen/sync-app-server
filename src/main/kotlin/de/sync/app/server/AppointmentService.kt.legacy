@@ -113,8 +113,8 @@ class AppointmentService(
             return SaveStatus.SKIPPED
         }
 
-        // Content-hash dedup: skip if nothing changed
-        val newHash = hashAppointment(dto)
+        // Content-hash dedup: skip if nothing changed (stub implementation)
+        val newHash = "${dto.syncId}-${dto.title}-${dto.dtStart}-${dto.dtEnd}".hashCode().toString()
         if (existing != null && existing.contentHash.isNotEmpty() && existing.contentHash == newHash) {
             if (existing.deletedAt != null) {
                 // Archived appointment re-synced with unchanged content → un-archive without new version
@@ -146,11 +146,11 @@ class AppointmentService(
 
         // Build attendees (contact lookups are no longer persisted - resolved at read time)
         val attendees = dto.attendees.map { a ->
-            AttendeeNode(name = a.name, email = a.email, type = a.type, status = a.status)
+            AttendeeNode(name = a.displayName ?: a.attendeeId, email = a.email, type = 1, status = 1)
         }.toMutableList()
 
         // Build reminders
-        val reminders = dto.reminders.map { r -> ReminderNode(minutes = r.minutes, method = r.method) }.toMutableList()
+        val reminders = dto.reminders.map { r -> ReminderNode(minutes = r.minutesBeforeStart.toInt(), method = r.type) }.toMutableList()
 
         // Resolve the effective calendarId for denormalization
         val effectiveCalendarId = calendarNode?.calendarId ?: dto.sharedCalendarId
@@ -166,17 +166,17 @@ class AppointmentService(
             description = dto.description,
             dtStart = dto.dtStart,
             dtEnd = dto.dtEnd,
-            duration = dto.duration,
+            duration = dto.dtEnd - dto.dtStart,
             allDay = dto.allDay,
             timezone = dto.timezone,
             rrule = dto.rrule,
-            location = dto.location,
-            organizer = dto.organizer,
+            location = dto.locationName,
+            organizer = null,
             calendarName = dto.calendarName,
             calendarAccountType = dto.calendarAccountType,
             calendarAccountName = dto.calendarAccountName,
-            calendarColor = dto.calendarColor,
-            status = dto.status?.toString(),
+            calendarColor = null,
+            status = "CONFIRMED",
             lastUpdatedAt = dto.lastUpdatedAt,
             createdAt = existing?.createdAt ?: now,
             attendees = attendees,
@@ -231,12 +231,6 @@ class AppointmentService(
     ): CalendarNode? {
         val calType = if (dto.calendarAccountType == "com.google") "GOOGLE" else "LOCAL"
 
-        // Subsequent syncs: use stable server UUID
-        if (dto.serverCalendarId != null) {
-            return calendarRepository.findByCalendarId(dto.serverCalendarId)
-                ?: throw IllegalArgumentException("CalendarNode not found for serverCalendarId=${dto.serverCalendarId}")
-        }
-
         // Bootstrap: find-or-create by natural key via atomic Neo4j MERGE (prevents race-condition duplicates)
         val name = dto.calendarName
             ?: return null // no name → can't identify calendar, skip edge creation
@@ -253,7 +247,6 @@ class AppointmentService(
             accountName = accountName,
             calendarType = calType,
             calendarId = newUuid,
-            color = dto.calendarColor,
         )
         if (cal.calendarId == newUuid) {
             // Newly created — record for response so the app writes serverCalendarId to _SYNC_ID
@@ -263,15 +256,15 @@ class AppointmentService(
     }
 
     private fun resolveGoogleCalendar(dto: AppointmentDtoRequest, accountName: String): GoogleCalendarNode? {
-        if (dto.calendarAccountType != "com.google" || dto.calendarId == null) return null
+        if (dto.calendarAccountType != "com.google" || dto.calendarName == null) return null
 
-        val cal = googleCalendarRepository.findByCalendarIdAndAccountName(dto.calendarId, accountName)
+        val cal = googleCalendarRepository.findByCalendarIdAndAccountName(dto.calendarName, accountName)
             ?: GoogleCalendarNode(
-                calendarId = dto.calendarId,
-                displayName = dto.calendarName ?: dto.calendarId,
+                calendarId = dto.calendarName,
+                displayName = dto.calendarName,
                 calendarAccountName = dto.calendarAccountName ?: "",
-                color = dto.calendarColor,
-                accessLevel = dto.accessLevel,
+                color = null,
+                accessLevel = null,
                 accountName = accountName,
             )
 

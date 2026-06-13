@@ -139,7 +139,7 @@ class ContactEventProjector(
                     organization = OrganizationNode(company = event.company, title = event.title, department = event.department)
                 }
 
-                "ORGANIZATION_REMOVED" -> parseEvent(eventNode, OrganizationRemovedEvent::class.java)?.let { event ->
+                "ORGANIZATION_REMOVED" -> parseEvent(eventNode, OrganizationRemovedEvent::class.java)?.let { _ ->
                     organization = null
                 }
 

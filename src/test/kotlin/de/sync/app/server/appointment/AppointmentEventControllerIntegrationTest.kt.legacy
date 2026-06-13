@@ -1,0 +1,435 @@
+package de.sync.app.server.appointment
+
+import de.sync.app.server.appointment.domain.AppointmentEvent
+import de.sync.app.server.appointment.domain.AppointmentEventNeo4jRepository
+import de.sync.app.server.appointment.domain.AppointmentEventType
+import de.sync.app.server.appointment.domain.AppointmentProjection
+import de.sync.app.server.cache.SessionEntity
+import de.sync.app.server.cache.SessionRepository
+import de.sync.app.server.AppointmentBatchRequest
+import de.sync.app.server.AppointmentDtoRequest
+import de.sync.app.server.AttendeeDto
+import de.sync.app.server.ReminderDto
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.data.redis.core.RedisTemplate
+import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.Neo4jContainer
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.junit.jupiter.api.AfterEach
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+
+/**
+ * Integration tests for AppointmentEventController HTTP endpoints.
+ * Tests full flow: token validation, event persistence, projection building, account isolation.
+ *
+ * Uses @SpringBootTest with TestContainers (Neo4j + Redis) for real database/cache interaction.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureMockMvc
+@Testcontainers
+@DisplayName("Appointment Event Controller: HTTP Endpoints")
+class AppointmentEventControllerIntegrationTest {
+
+    companion object {
+        @Container
+        @JvmStatic
+        val neo4jContainer: Neo4jContainer<*> = Neo4jContainer("neo4j:5")
+            .withAdminPassword("neo4j123")
+
+        @Container
+        @JvmStatic
+        val redisContainer: GenericContainer<*> = GenericContainer("redis:7-alpine")
+            .withExposedPorts(6379)
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun dynamicProperties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.neo4j.uri") { neo4jContainer.boltUrl }
+            registry.add("spring.neo4j.authentication.username") { "neo4j" }
+            registry.add("spring.neo4j.authentication.password") { "neo4j123" }
+            registry.add("spring.data.redis.host") { redisContainer.host }
+            registry.add("spring.data.redis.port") { redisContainer.getMappedPort(6379) }
+        }
+    }
+
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @Autowired
+    private lateinit var appointmentEventRepository: AppointmentEventNeo4jRepository
+
+    @Autowired
+    private lateinit var sessionRepository: SessionRepository
+
+    @Autowired
+    private lateinit var redisTemplate: RedisTemplate<String, String>
+
+    @Autowired
+    private lateinit var objectMapper: ObjectMapper
+
+    private lateinit var validToken: String
+    private val validAccountName = "test@example.com"
+    private val validSharedCalendarId = "cal-123"
+
+    @BeforeEach
+    fun setup() {
+        // Create a valid session in Redis
+        validToken = "token-${System.currentTimeMillis()}"
+        val session = SessionEntity(
+            token = validToken,
+            accountName = validAccountName,
+            createdAt = System.currentTimeMillis(),
+            ttlSeconds = 3600
+        )
+        sessionRepository.save(session)
+    }
+
+    @AfterEach
+    fun cleanup() {
+        appointmentEventRepository.deleteAll()
+        redisTemplate.delete(validToken)
+    }
+
+    @Test
+    @DisplayName("sollte 201 Created zurückgeben und APPOINTMENT_CREATED Event speichern bei POST /appointments/new")
+    fun shouldReturnCreatedAndSaveAppointmentCreatedEvent() {
+        val request = """
+            {
+                "title": "Team Meeting",
+                "startTime": 1000,
+                "endTime": 2000,
+                "sharedCalendarId": "$validSharedCalendarId",
+                "description": "Weekly sync",
+                "locationName": "Zoom"
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.post("/appointments/new")
+                .header("X-Sync-Token", validToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isCreated)
+            .andExpect(MockMvcResultMatchers.jsonPath("$.appointmentId").exists())
+    }
+
+    @Test
+    @DisplayName("sollte 400 Bad Request zurückgeben wenn title/startTime/endTime fehlen bei POST")
+    fun shouldReturnBadRequestWhenRequiredFieldsMissing() {
+        val request = """
+            {
+                "sharedCalendarId": "$validSharedCalendarId"
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.post("/appointments/new")
+                .header("X-Sync-Token", validToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isBadRequest)
+    }
+
+    @Test
+    @DisplayName("sollte 401 Unauthorized zurückgeben wenn X-Sync-Token fehlt bei POST")
+    fun shouldReturnUnauthorizedWhenTokenMissingPost() {
+        val request = """
+            {
+                "title": "Team Meeting",
+                "startTime": 1000,
+                "endTime": 2000,
+                "sharedCalendarId": "$validSharedCalendarId"
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.post("/appointments/new")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isUnauthorized)
+    }
+
+    @Test
+    @DisplayName("sollte 200 OK mit Appointment-Projektion zurückgeben bei GET /appointment/{appointmentId}")
+    fun shouldReturnOkWithProjectionOnGet() {
+        // Setup: Create an appointment first
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+        val event = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Test Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = validAccountName,
+            sharedCalendarId = validSharedCalendarId
+        )
+        appointmentEventRepository.save(event)
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/appointments/$appointmentId")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk)
+            .andExpect(MockMvcResultMatchers.jsonPath("$.title").value("Test Meeting"))
+    }
+
+    @Test
+    @DisplayName("sollte 404 Not Found zurückgeben wenn Appointment nicht existiert bei GET")
+    fun shouldReturnNotFoundWhenAppointmentNotExists() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/appointments/nonexistent-apt")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isNotFound)
+    }
+
+    @Test
+    @DisplayName("sollte 401 Unauthorized zurückgeben wenn X-Sync-Token fehlt bei GET")
+    fun shouldReturnUnauthorizedWhenTokenMissingGet() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/appointments/apt-123")
+        )
+            .andExpect(MockMvcResultMatchers.status().isUnauthorized)
+    }
+
+    @Test
+    @DisplayName("sollte 200 OK zurückgeben und ATTENDEE_ADDED Events speichern bei PUT /appointment/{appointmentId}/attendees (add)")
+    fun shouldReturnOkAndSaveAttendeeAddedEvent() {
+        // Setup: Create an appointment first
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+        val event = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Test Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = validAccountName,
+            sharedCalendarId = validSharedCalendarId
+        )
+        appointmentEventRepository.save(event)
+
+        val request = """
+            {
+                "attendees": [
+                    {
+                        "attendeeId": "contact-1",
+                        "displayName": "Alice"
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/appointments/$appointmentId/attendees")
+                .header("X-Sync-Token", validToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk)
+    }
+
+    @Test
+    @DisplayName("sollte 400 Bad Request zurückgeben wenn attendeeId/displayName fehlen bei PUT")
+    fun shouldReturnBadRequestWhenAttendeeFieldsMissing() {
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+        val request = """
+            {
+                "attendees": [
+                    {
+                        "attendeeId": "contact-1"
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/appointments/$appointmentId/attendees")
+                .header("X-Sync-Token", validToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isBadRequest)
+    }
+
+    @Test
+    @DisplayName("sollte 401 Unauthorized zurückgeben wenn X-Sync-Token fehlt bei PUT")
+    fun shouldReturnUnauthorizedWhenTokenMissingPut() {
+        val appointmentId = "apt-123"
+        val request = """
+            {
+                "attendees": [
+                    {
+                        "attendeeId": "contact-1",
+                        "displayName": "Alice"
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/appointments/$appointmentId/attendees")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request)
+        )
+            .andExpect(MockMvcResultMatchers.status().isUnauthorized)
+    }
+
+    @Test
+    @DisplayName("sollte 200 OK zurückgeben und ATTENDEE_REMOVED Events speichern bei DELETE /appointment/{appointmentId}/attendees/{attendeeId}")
+    fun shouldReturnOkAndSaveAttendeeRemovedEvent() {
+        // Setup: Create appointment with attendee
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+        val createdEvent = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Test Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = validAccountName,
+            sharedCalendarId = validSharedCalendarId
+        )
+        val attendeeEvent = AppointmentEvent(
+            eventId = "evt-2",
+            eventType = AppointmentEventType.ATTENDEE_ADDED.name,
+            appointmentId = appointmentId,
+            timestamp = 2000L,
+            attendeeId = "contact-1",
+            displayName = "Alice",
+            accountName = validAccountName,
+            sharedCalendarId = validSharedCalendarId
+        )
+        appointmentEventRepository.save(createdEvent)
+        appointmentEventRepository.save(attendeeEvent)
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/$appointmentId/attendees/contact-1")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk)
+    }
+
+    @Test
+    @DisplayName("sollte 404 Not Found zurückgeben wenn Attendee nicht in Event-Stream bei DELETE")
+    fun shouldReturnNotFoundWhenAttendeeNotInStream() {
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/$appointmentId/attendees/nonexistent-attendee")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isNotFound)
+    }
+
+    @Test
+    @DisplayName("sollte 401 Unauthorized zurückgeben wenn X-Sync-Token fehlt bei DELETE attendee")
+    fun shouldReturnUnauthorizedWhenTokenMissingDeleteAttendee() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/apt-123/attendees/contact-1")
+        )
+            .andExpect(MockMvcResultMatchers.status().isUnauthorized)
+    }
+
+    @Test
+    @DisplayName("sollte 200 OK zurückgeben und APPOINTMENT_DELETED Event speichern bei DELETE /appointment/{appointmentId}")
+    fun shouldReturnOkAndSaveAppointmentDeletedEvent() {
+        // Setup: Create an appointment
+        val appointmentId = "apt-${System.currentTimeMillis()}"
+        val event = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Test Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = validAccountName,
+            sharedCalendarId = validSharedCalendarId
+        )
+        appointmentEventRepository.save(event)
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/$appointmentId")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk)
+    }
+
+    @Test
+    @DisplayName("sollte 404 Not Found zurückgeben wenn Appointment nicht existiert bei DELETE appointment")
+    fun shouldReturnNotFoundWhenAppointmentNotExistsDelete() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/nonexistent-apt")
+                .header("X-Sync-Token", validToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isNotFound)
+    }
+
+    @Test
+    @DisplayName("sollte 401 Unauthorized zurückgeben wenn X-Sync-Token fehlt bei DELETE appointment")
+    fun shouldReturnUnauthorizedWhenTokenMissingDeleteAppointment() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/appointments/apt-123")
+        )
+            .andExpect(MockMvcResultMatchers.status().isUnauthorized)
+    }
+
+    @Test
+    @DisplayName("sollte Account-Isolation enforce: Nutzer A sieht nicht Nutzer B's Appointments bei GET/PUT/DELETE")
+    fun shouldEnforceAccountIsolation() {
+        val userAToken = "token-userA-${System.currentTimeMillis()}"
+        val userBToken = "token-userB-${System.currentTimeMillis()}"
+        val userAAccount = "userA@example.com"
+        val userBAccount = "userB@example.com"
+
+        // Create sessions for both users
+        sessionRepository.save(SessionEntity(userAToken, userAAccount, System.currentTimeMillis(), 3600))
+        sessionRepository.save(SessionEntity(userBToken, userBAccount, System.currentTimeMillis(), 3600))
+
+        // User B creates an appointment
+        val userBAppointmentId = "apt-userB-${System.currentTimeMillis()}"
+        val userBEvent = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = userBAppointmentId,
+            timestamp = 1000L,
+            title = "User B Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = userBAccount,
+            sharedCalendarId = "cal-b"
+        )
+        appointmentEventRepository.save(userBEvent)
+
+        // User A tries to GET User B's appointment → should be 404
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/appointments/$userBAppointmentId")
+                .header("X-Sync-Token", userAToken)
+        )
+            .andExpect(MockMvcResultMatchers.status().isNotFound)
+    }
+
+    // =========================================================================
+    // INDIVIDUAL APPOINTMENT OPERATIONS (mapped to /appointments base path)
+    // =========================================================================
+}

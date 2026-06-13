@@ -40,7 +40,7 @@ class SlotCalculationService(
             try {
                 val booking = bookingEventProjector.projectFromEvents(events)
                 // Only include active bookings (not deleted) that overlap with our search window
-                if (!booking.isDeleted && booking.startTime != null && booking.endTime != null) {
+                if (!booking.isDeleted) {
                     val bookingStart = booking.startTime
                     val bookingEnd = booking.endTime
                     // Check for overlap with search window

@@ -1,0 +1,315 @@
+package de.sync.app.server
+
+import de.sync.app.server.appointment.domain.AppointmentEvent
+import de.sync.app.server.appointment.domain.AppointmentEventNeo4jRepository
+import de.sync.app.server.appointment.domain.AppointmentEventType
+import de.sync.app.server.appointment.service.AppointmentEventService
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.Neo4jContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.assertj.core.api.Assertions.assertThat
+
+/**
+ * Integration tests for AppointmentEventProjector and AppointmentEventService.
+ * Tests the event sourcing infrastructure for appointments:
+ * - Event projection (replay events → in-memory state)
+ * - Event emission (business logic → AppointmentEvent nodes)
+ * - Chronological ordering and deduplication
+ *
+ * Uses Testcontainers (Neo4j 5 + Redis 7) for realistic testing.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
+@AutoConfigureMockMvc
+@DisplayName("Appointment Event Sourcing: Projector & Service")
+class AppointmentEventServiceIntegrationTest {
+
+    companion object {
+        @Container
+        private val neo4j = Neo4jContainer("neo4j:5")
+            .withAdminPassword("neo4j-password")
+
+        @Container
+        private val redis = GenericContainer("redis:7-alpine")
+            .withExposedPorts(6379)
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun properties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.neo4j.uri") { neo4j.boltUrl }
+            registry.add("spring.neo4j.authentication.username") { "neo4j" }
+            registry.add("spring.neo4j.authentication.password") { "neo4j-password" }
+            registry.add("spring.redis.host") { redis.host }
+            registry.add("spring.redis.port") { redis.getMappedPort(6379) }
+        }
+    }
+
+    @Autowired
+    private lateinit var appointmentEventRepository: AppointmentEventNeo4jRepository
+
+    @Autowired
+    private lateinit var appointmentEventService: AppointmentEventService
+
+    private val appointmentId = "apt-123"
+    private val accountName = "user@example.com"
+    private val sharedCalendarId = "cal-456"
+
+    @BeforeEach
+    fun setup() {
+        appointmentEventRepository.deleteAll()
+    }
+
+    @Test
+    @DisplayName("sollte eine leere Appointment-Projektion zurückgeben wenn keine Events vorhanden sind")
+    fun shouldReturnEmptyProjectionWhenNoEventsExist() {
+        val events = appointmentEventRepository.findByAppointmentId(appointmentId)
+        
+        assertThat(events).isEmpty()
+    }
+
+    @Test
+    @DisplayName("sollte APPOINTMENT_CREATED Event korrekt in Projektion laden")
+    fun shouldLoadAppointmentCreatedEventIntoProjection() {
+        val event = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = System.currentTimeMillis(),
+            title = "Team Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            description = "Weekly sync",
+            locationName = "Zoom",
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        appointmentEventRepository.save(event)
+
+        val events = appointmentEventRepository.findByAppointmentId(appointmentId)
+        
+        assertThat(events).hasSize(1)
+        assertThat(events[0].title).isEqualTo("Team Meeting")
+        assertThat(events[0].startTime).isEqualTo(1000L)
+    }
+
+    @Test
+    @DisplayName("sollte ATTENDEE_ADDED Events korrekt in Attendee-Liste projizieren")
+    fun shouldProjectAttendeeAddedEventsIntoAttendeeList() {
+        val createdEvent = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Team Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        val attendeeAddedEvent1 = AppointmentEvent(
+            eventId = "evt-2",
+            eventType = AppointmentEventType.ATTENDEE_ADDED.name,
+            appointmentId = appointmentId,
+            timestamp = 2000L,
+            attendeeId = "contact-1",
+            displayName = "Alice",
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        val attendeeAddedEvent2 = AppointmentEvent(
+            eventId = "evt-3",
+            eventType = AppointmentEventType.ATTENDEE_ADDED.name,
+            appointmentId = appointmentId,
+            timestamp = 3000L,
+            attendeeId = "contact-2",
+            displayName = "Bob",
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        appointmentEventRepository.saveAll(listOf(createdEvent, attendeeAddedEvent1, attendeeAddedEvent2))
+
+        val events = appointmentEventRepository.findByAppointmentId(appointmentId)
+        
+        assertThat(events).hasSize(3)
+        val attendeeEvents = events.filter { it.eventType == AppointmentEventType.ATTENDEE_ADDED.name }
+        assertThat(attendeeEvents).hasSize(2)
+        assertThat(attendeeEvents.map { it.displayName }).containsExactly("Alice", "Bob")
+    }
+
+    @Test
+    @DisplayName("sollte ATTENDEE_REMOVED Events korrekt aus Attendee-Liste entfernen")
+    fun shouldProjectAttendeeRemovedEventsFromAttendeeList() {
+        val createdEvent = AppointmentEvent(
+            eventId = "evt-1",
+            eventType = AppointmentEventType.APPOINTMENT_CREATED.name,
+            appointmentId = appointmentId,
+            timestamp = 1000L,
+            title = "Team Meeting",
+            startTime = 1000L,
+            endTime = 2000L,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        val attendeeAddedEvent = AppointmentEvent(
+            eventId = "evt-2",
+            eventType = AppointmentEventType.ATTENDEE_ADDED.name,
+            appointmentId = appointmentId,
+            timestamp = 2000L,
+            attendeeId = "contact-1",
+            displayName = "Alice",
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        val attendeeRemovedEvent = AppointmentEvent(
+            eventId = "evt-3",
+            eventType = AppointmentEventType.ATTENDEE_REMOVED.name,
+            appointmentId = appointmentId,
+            timestamp = 3000L,
+            attendeeId = "contact-1",
+            displayName = "Alice",
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+        appointmentEventRepository.saveAll(listOf(createdEvent, attendeeAddedEvent, attendeeRemovedEvent))
+
+        val events = appointmentEventRepository.findByAppointmentId(appointmentId)
+        
+        assertThat(events).hasSize(3)
+        val removedEvents = events.filter { it.eventType == AppointmentEventType.ATTENDEE_REMOVED.name }
+        assertThat(removedEvents).hasSize(1)
+        assertThat(removedEvents[0].attendeeId).isEqualTo("contact-1")
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventService ein APPOINTMENT_CREATED Event emittieren wenn Appointment angelegt wird")
+    fun shouldEmitAppointmentCreatedEventWhenAppointmentIsCreated() {
+        val event = appointmentEventService.createAppointment(
+            appointmentId = appointmentId,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId,
+            title = "Team Meeting",
+            startTime = 1000L,
+            endTime = 2000L
+        )
+        
+        assertThat(event.eventType).isEqualTo(AppointmentEventType.APPOINTMENT_CREATED.name)
+        assertThat(event.title).isEqualTo("Team Meeting")
+        
+        val saved = appointmentEventRepository.findByAppointmentId(appointmentId)
+        assertThat(saved).hasSize(1)
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventService ATTENDEE_ADDED Events emittieren für neue Attendees")
+    fun shouldEmitAttendeeAddedEventsWhenAttendeesAreAdded() {
+        val attendees = listOf(
+            Pair("contact-1", "Alice"),
+            Pair("contact-2", "Bob")
+        )
+        val events = appointmentEventService.addAttendees(
+            appointmentId = appointmentId,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId,
+            attendees = attendees
+        )
+        
+        assertThat(events).hasSize(2)
+        assertThat(events.all { it.eventType == AppointmentEventType.ATTENDEE_ADDED.name }).isTrue()
+        
+        val saved = appointmentEventRepository.findByAppointmentId(appointmentId)
+        assertThat(saved).hasSize(2)
+        assertThat(saved.map { it.displayName }).containsExactly("Alice", "Bob")
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventService ATTENDEE_REMOVED Events emittieren für gelöschte Attendees")
+    fun shouldEmitAttendeeRemovedEventsWhenAttendeesAreDeleted() {
+        val attendeeIds = listOf("contact-1", "contact-2")
+        val events = appointmentEventService.removeAttendees(
+            appointmentId = appointmentId,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId,
+            attendeeIds = attendeeIds
+        )
+        
+        assertThat(events).hasSize(2)
+        assertThat(events.all { it.eventType == AppointmentEventType.ATTENDEE_REMOVED.name }).isTrue()
+        
+        val saved = appointmentEventRepository.findByAppointmentId(appointmentId)
+        assertThat(saved).hasSize(2)
+        assertThat(saved.map { it.attendeeId }).containsExactly("contact-1", "contact-2")
+    }
+
+    @Test
+    @DisplayName("sollte Events korrekt chronologisch replayed werden (Timestamp-Ordering)")
+    fun shouldReplayEventsInChronologicalOrder() {
+        val events = (1..5).map { i ->
+            AppointmentEvent(
+                eventId = "evt-$i",
+                eventType = if (i == 1) AppointmentEventType.APPOINTMENT_CREATED.name else AppointmentEventType.ATTENDEE_ADDED.name,
+                appointmentId = appointmentId,
+                timestamp = (i * 1000L),
+                title = if (i == 1) "Meeting" else null,
+                startTime = if (i == 1) 1000L else null,
+                endTime = if (i == 1) 2000L else null,
+                attendeeId = if (i > 1) "contact-$i" else null,
+                displayName = if (i > 1) "Person $i" else null,
+                accountName = accountName,
+                sharedCalendarId = sharedCalendarId
+            )
+        }
+        appointmentEventRepository.saveAll(events)
+
+        val retrievedEvents = appointmentEventRepository.findByAppointmentId(appointmentId)
+        
+        assertThat(retrievedEvents).hasSize(5)
+        assertThat(retrievedEvents.map { it.timestamp }).isSorted()
+    }
+
+    @Test
+    @DisplayName("sollte AppointmentEventService APPOINTMENT_DELETED Event emittieren und persistent speichern bei deleteAppointment()")
+    fun shouldEmitAppointmentDeletedEventWhenAppointmentIsDeleted() {
+        // Setup: Create an appointment first
+        appointmentEventService.createAppointment(
+            appointmentId = appointmentId,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId,
+            title = "Team Meeting",
+            startTime = 1000L,
+            endTime = 2000L
+        )
+
+        // Verify it was created
+        val createdEvents = appointmentEventRepository.findByAppointmentId(appointmentId)
+        assertThat(createdEvents).hasSize(1)
+        assertThat(createdEvents[0].eventType).isEqualTo(AppointmentEventType.APPOINTMENT_CREATED.name)
+
+        // Delete the appointment
+        val deleteEvent = appointmentEventService.deleteAppointment(
+            appointmentId = appointmentId,
+            accountName = accountName,
+            sharedCalendarId = sharedCalendarId
+        )
+
+        // Verify delete event was emitted and persisted
+        assertThat(deleteEvent).isNotNull
+        assertThat(deleteEvent.eventType).isEqualTo(AppointmentEventType.APPOINTMENT_DELETED.name)
+
+        val allEvents = appointmentEventRepository.findByAppointmentId(appointmentId)
+        assertThat(allEvents).hasSize(2)
+        assertThat(allEvents.map { it.eventType })
+            .containsExactly(
+                AppointmentEventType.APPOINTMENT_CREATED.name,
+                AppointmentEventType.APPOINTMENT_DELETED.name
+            )
+    }
+}

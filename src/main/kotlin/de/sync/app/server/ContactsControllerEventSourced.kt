@@ -25,6 +25,7 @@ class ContactsController(
 ) {
 
     @GetMapping
+    @Transactional(readOnly = true)
     fun getContacts(
         @RequestHeader("X-Sync-Token") token: String,
         request: HttpServletRequest,
@@ -35,6 +36,7 @@ class ContactsController(
     }
 
     @GetMapping("/count")
+    @Transactional(readOnly = true)
     fun getContactCount(
         @RequestHeader("X-Sync-Token") token: String,
         request: HttpServletRequest,

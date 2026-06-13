@@ -1,0 +1,136 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :checkKotlinGradlePluginConfigurationErrors
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava NO-SOURCE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+
+> Task :compileTestKotlin
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/AppointmentServiceIntegrationTest.kt:318:9 Unresolved reference: contactRepository
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/AppointmentServiceIntegrationTest.kt:319:13 Unresolved reference: ContactNode
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:97:9 Unresolved reference: contactRepository
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:98:13 Unresolved reference: ContactNode
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:107:9 Unresolved reference: contactRepository
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:108:13 Unresolved reference: ContactNode
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:118:22 Unresolved reference: contactRepository
+e: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/src/test/kotlin/de/sync/app/server/ContactsHistoryIntegrationTest.kt:119:9 Overload resolution ambiguity: 
+public open fun <E : Any!> assertThat(actual: (MutableCollection<out TypeVariable(E)!>..Collection<TypeVariable(E)!>?)): AbstractCollectionAssert<*, (MutableCollection<out TypeVariable(E)!>..Collection<TypeVariable(E)!>?), TypeVariable(E)!, ObjectAssert<TypeVariable(E)!>!>! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: (MutableList<out TypeVariable(ELEMENT)!>..List<TypeVariable(ELEMENT)!>?)): ListAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: File!): AbstractFileAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: InputStream!): AbstractInputStreamAssert<*, out InputStream!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Class<*>!): ClassAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: StringBuffer!): AbstractCharSequenceAssert<*, out CharSequence!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: StringBuilder!): AbstractCharSequenceAssert<*, out CharSequence!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: BigDecimal!): AbstractBigDecimalAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: BigInteger!): AbstractBigIntegerAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: URI!): AbstractUriAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: URL!): AbstractUrlAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Path!): AbstractPathAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Duration!): AbstractDurationAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Instant!): AbstractInstantAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LocalDate!): AbstractLocalDateAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LocalDateTime!): AbstractLocalDateTimeAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LocalTime!): AbstractLocalTimeAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: OffsetDateTime!): AbstractOffsetDateTimeAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: OffsetTime!): AbstractOffsetTimeAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Period!): AbstractPeriodAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: ZonedDateTime!): AbstractZonedDateTimeAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Date!): AbstractDateAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun <VALUE : Any!> assertThat(actual: Optional<TypeVariable(VALUE)!>!): OptionalAssert<TypeVariable(VALUE)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: OptionalDouble!): OptionalDoubleAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: OptionalInt!): OptionalIntAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: OptionalLong!): OptionalLongAssert! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: Spliterator<TypeVariable(ELEMENT)!>!): SpliteratorAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun <RESULT : Any!> assertThat(actual: CompletableFuture<TypeVariable(RESULT)!>!): CompletableFutureAssert<TypeVariable(RESULT)!>! defined in org.assertj.core.api.Assertions
+public open fun <RESULT : Any!> assertThat(actual: CompletionStage<TypeVariable(RESULT)!>!): CompletableFutureAssert<TypeVariable(RESULT)!>! defined in org.assertj.core.api.Assertions
+public open fun <RESULT : Any!> assertThat(actual: Future<TypeVariable(RESULT)!>!): FutureAssert<TypeVariable(RESULT)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: AtomicBoolean!): AtomicBooleanAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: AtomicInteger!): AtomicIntegerAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: AtomicIntegerArray!): AtomicIntegerArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun <OBJECT : Any!> assertThat(actual: AtomicIntegerFieldUpdater<TypeVariable(OBJECT)!>!): AtomicIntegerFieldUpdaterAssert<TypeVariable(OBJECT)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: AtomicLong!): AtomicLongAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: AtomicLongArray!): AtomicLongArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun <OBJECT : Any!> assertThat(actual: AtomicLongFieldUpdater<TypeVariable(OBJECT)!>!): AtomicLongFieldUpdaterAssert<TypeVariable(OBJECT)!>! defined in org.assertj.core.api.Assertions
+public open fun <VALUE : Any!> assertThat(actual: AtomicMarkableReference<TypeVariable(VALUE)!>!): AtomicMarkableReferenceAssert<TypeVariable(VALUE)!>! defined in org.assertj.core.api.Assertions
+public open fun <VALUE : Any!> assertThat(actual: AtomicReference<TypeVariable(VALUE)!>!): AtomicReferenceAssert<TypeVariable(VALUE)!>! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: AtomicReferenceArray<TypeVariable(ELEMENT)!>!): AtomicReferenceArrayAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun <FIELD : Any!, OBJECT : Any!> assertThat(actual: AtomicReferenceFieldUpdater<TypeVariable(OBJECT)!, TypeVariable(FIELD)!>!): AtomicReferenceFieldUpdaterAssert<TypeVariable(FIELD)!, TypeVariable(OBJECT)!>! defined in org.assertj.core.api.Assertions
+public open fun <VALUE : Any!> assertThat(actual: AtomicStampedReference<TypeVariable(VALUE)!>!): AtomicStampedReferenceAssert<TypeVariable(VALUE)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LongAdder!): LongAdderAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: DoublePredicate!): DoublePredicateAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: IntPredicate!): IntPredicateAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LongPredicate!): LongPredicateAssert! defined in org.assertj.core.api.Assertions
+public open fun <T : Any!> assertThat(actual: Predicate<TypeVariable(T)!>!): PredicateAssert<TypeVariable(T)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Matcher!): MatcherAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: DoubleStream!): ListAssert<Double!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: IntStream!): ListAssert<Int!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LongStream!): ListAssert<Long!>! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: Stream<out TypeVariable(ELEMENT)!>!): ListAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun <T : Any!> assertThat(actual: Array<(out) TypeVariable(T)!>!): ObjectArrayAssert<TypeVariable(T)!>! defined in org.assertj.core.api.Assertions
+public open fun <T : Any!> assertThat(actual: Array<(out) Array<(out) TypeVariable(T)!>!>!): Object2DArrayAssert<TypeVariable(T)!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) BooleanArray!>!): Boolean2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) ByteArray!>!): Byte2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) CharArray!>!): Char2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) DoubleArray!>!): Double2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) FloatArray!>!): Float2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) IntArray!>!): Int2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) LongArray!>!): Long2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Array<(out) ShortArray!>!): Short2DArrayAssert! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Boolean): AbstractBooleanAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Boolean!): AbstractBooleanAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: BooleanArray!): AbstractBooleanArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Byte): AbstractByteAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Byte!): AbstractByteAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: ByteArray!): AbstractByteArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Char): AbstractCharacterAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Char!): AbstractCharacterAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: CharArray!): AbstractCharArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: CharSequence!): AbstractCharSequenceAssert<*, out CharSequence!>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Double): AbstractDoubleAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Double!): AbstractDoubleAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: DoubleArray!): AbstractDoubleArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Float): AbstractFloatAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Float!): AbstractFloatAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: FloatArray!): AbstractFloatArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Int): AbstractIntegerAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Int!): AbstractIntegerAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: IntArray!): AbstractIntArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Long): AbstractLongAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Long!): AbstractLongAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: LongArray!): AbstractLongArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Short): AbstractShortAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: Short!): AbstractShortAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: ShortArray!): AbstractShortArrayAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun assertThat(actual: String!): AbstractStringAssert<*>! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: (Mutable)Iterable<TypeVariable(ELEMENT)!>!): IterableAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun <ELEMENT : Any!> assertThat(actual: (Mutable)Iterator<TypeVariable(ELEMENT)!>!): IteratorAssert<TypeVariable(ELEMENT)!>! defined in org.assertj.core.api.Assertions
+public open fun <K : Any!, V : Any!> assertThat(actual: (Mutable)Map<TypeVariable(K)!, TypeVariable(V)!>!): MapAssert<TypeVariable(K)!, TypeVariable(V)!>! defined in org.assertj.core.api.Assertions
+public open fun <T : Any!> assertThat(component: AssertProvider<TypeVariable(T)!>!): TypeVariable(T)! defined in org.assertj.core.api.Assertions
+
+> Task :compileTestKotlin FAILED
+
+[Incubating] Problems report is available at: file:///C:/Users/Hans%20Wurst/Documents/projects/sync-app/sync-app-server/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':compileTestKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 24s
+5 actionable tasks: 2 executed, 3 up-to-date

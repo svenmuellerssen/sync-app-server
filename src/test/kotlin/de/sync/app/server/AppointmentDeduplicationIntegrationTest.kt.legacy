@@ -65,6 +65,7 @@ class AppointmentDeduplicationIntegrationTest {
 
     @Test
     @DisplayName("BUG-6-1: sollte Recurring Series (RRule) als Gruppe deduplizieren statt einzelne Occurrences")
+    @Suppress("UNCHECKED_CAST")
     fun shouldGroupRecurringSeriesByRRuleNotByOccurrence() {
         val accountName = "user@example.com"
         val title = "Weekly Meeting"
@@ -132,6 +133,7 @@ class AppointmentDeduplicationIntegrationTest {
 
     @Test
     @DisplayName("BUG-6-2: sollte Exception-Occurrence (andere dtStart/dtEnd aber selbe recurrence-id) korrekt handhaben")
+    @Suppress("UNCHECKED_CAST")
     fun shouldHandleExceptionOccurrenceWithDifferentTime() {
         val accountName = "user@example.com"
         val title = "Weekly Meeting"
@@ -188,6 +190,7 @@ class AppointmentDeduplicationIntegrationTest {
 
     @Test
     @DisplayName("BUG-6-3: sollte zwei separate Recurring Series (unterschiedliche RRule) nicht vermischen")
+    @Suppress("UNCHECKED_CAST")
     fun shouldNotMixTwoSeparateRRulesSameName() {
         val accountName = "user@example.com"
         val title = "Team Meeting"
@@ -231,6 +234,7 @@ class AppointmentDeduplicationIntegrationTest {
 
     @Test
     @DisplayName("BUG-6-4: sollte einzelnes Occurrence einer Series nicht mit Base-Event dupliziert werden")
+    @Suppress("UNCHECKED_CAST")
     fun shouldNotDuplicateOccurrenceWithBaseEvent() {
         val accountName = "user@example.com"
         val title = "Recurring Event"

@@ -39,8 +39,9 @@ class BookingContactResolutionIntegrationTest {
     @BeforeEach
     fun setup() {
         driver.session().use { it.run("MATCH (n) DETACH DELETE n") }
-        stringRedisTemplate.keys("*").takeIf { it.isNotEmpty() }?.let {
-            stringRedisTemplate.delete(it)
+        val redisKeys = stringRedisTemplate.keys("*")
+        if (redisKeys.isNotEmpty()) {
+            stringRedisTemplate.delete(redisKeys)
         }
     }
 
