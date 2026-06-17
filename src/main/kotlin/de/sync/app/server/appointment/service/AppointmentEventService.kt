@@ -32,7 +32,8 @@ class AppointmentEventService(
         startTime: Long,
         endTime: Long,
         description: String? = null,
-        locationName: String? = null
+        locationName: String? = null,
+        isSharedCalendar: Boolean = false
     ): AppointmentEvent {
         require(startTime < endTime) { "startTime must be before endTime" }
 
@@ -47,7 +48,8 @@ class AppointmentEventService(
             description = description,
             locationName = locationName,
             accountName = accountName,
-            sharedCalendarId = sharedCalendarId
+            sharedCalendarId = sharedCalendarId,
+            isSharedCalendar = isSharedCalendar
         )
         return appointmentEventRepository.save(event)
     }
@@ -59,7 +61,8 @@ class AppointmentEventService(
         appointmentId: String,
         accountName: String,
         sharedCalendarId: String,
-        attendees: List<Pair<String, String>> // Pair<contactId, displayName>
+        attendees: List<Pair<String, String>>, // Pair<contactId, displayName>
+        isSharedCalendar: Boolean = false
     ): List<AppointmentEvent> {
         return attendees.map { (contactId, displayName) ->
             val event = AppointmentEvent(
@@ -70,7 +73,8 @@ class AppointmentEventService(
                 attendeeId = contactId,
                 displayName = displayName,
                 accountName = accountName,
-                sharedCalendarId = sharedCalendarId
+                sharedCalendarId = sharedCalendarId,
+                isSharedCalendar = isSharedCalendar
             )
             appointmentEventRepository.save(event)
         }
@@ -85,7 +89,8 @@ class AppointmentEventService(
         appointmentId: String,
         accountName: String,
         sharedCalendarId: String,
-        attendeeIds: List<String>
+        attendeeIds: List<String>,
+        isSharedCalendar: Boolean = false
     ): List<AppointmentEvent> {
         return attendeeIds.map { attendeeId ->
             val event = AppointmentEvent(
@@ -95,7 +100,8 @@ class AppointmentEventService(
                 timestamp = System.currentTimeMillis(),
                 attendeeId = attendeeId,
                 accountName = accountName,
-                sharedCalendarId = sharedCalendarId
+                sharedCalendarId = sharedCalendarId,
+                isSharedCalendar = isSharedCalendar
             )
             appointmentEventRepository.save(event)
         }
@@ -107,7 +113,8 @@ class AppointmentEventService(
     fun deleteAppointment(
         appointmentId: String,
         accountName: String,
-        sharedCalendarId: String
+        sharedCalendarId: String,
+        isSharedCalendar: Boolean = false
     ): AppointmentEvent {
         val event = AppointmentEvent(
             eventId = "evt-${System.nanoTime()}",
@@ -115,7 +122,8 @@ class AppointmentEventService(
             appointmentId = appointmentId,
             timestamp = System.currentTimeMillis(),
             accountName = accountName,
-            sharedCalendarId = sharedCalendarId
+            sharedCalendarId = sharedCalendarId,
+            isSharedCalendar = isSharedCalendar
         )
         return appointmentEventRepository.save(event)
     }

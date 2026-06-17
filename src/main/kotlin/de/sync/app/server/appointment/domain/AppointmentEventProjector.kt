@@ -57,7 +57,8 @@ class AppointmentEventProjector(
                         accountName = event.accountName,
                         sharedCalendarId = event.sharedCalendarId,
                         attendees = emptyList(),
-                        deleted = false
+                        deleted = false,
+                        isSharedCalendar = event.isSharedCalendar  // Reconstruct from event
                     )
                 }
                 AppointmentEventType.APPOINTMENT_UPDATED.name -> {
@@ -67,7 +68,8 @@ class AppointmentEventProjector(
                             startTime = event.startTime ?: projection.startTime,
                             endTime = event.endTime ?: projection.endTime,
                             description = event.description ?: projection.description,
-                            locationName = event.locationName ?: projection.locationName
+                            locationName = event.locationName ?: projection.locationName,
+                            isSharedCalendar = event.isSharedCalendar  // Preserve from event if provided
                         )
                     }
                 }
@@ -115,5 +117,6 @@ data class AppointmentProjection(
     val accountName: String?,
     val sharedCalendarId: String?,
     val attendees: List<Map<String, Any?>> = emptyList(),
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    val isSharedCalendar: Boolean = false  // Flag from client: true if shared calendar, false if personal
 )

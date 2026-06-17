@@ -60,6 +60,10 @@ data class AppointmentEvent(
     @Property
     val sharedCalendarId: String? = null,
 
+    // Shared calendar detection from client
+    @Property
+    val isSharedCalendar: Boolean = false,
+
     // ATTENDEE_ADDED, ATTENDEE_REMOVED Properties
     @Property
     val attendeeId: String? = null,
@@ -83,6 +87,7 @@ data class AppointmentEvent(
         get() {
             val map = mutableMapOf<String, Any>()
             map["timestamp"] = timestamp  // Always include timestamp
+            map["isSharedCalendar"] = isSharedCalendar  // Always include isSharedCalendar
             title?.let { map["title"] = it }
             startTime?.let { map["startTime"] = it }
             endTime?.let { map["endTime"] = it }
